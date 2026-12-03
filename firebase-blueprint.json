@@ -1,0 +1,655 @@
+{
+  "entities": {
+    "SchoolMeta": {
+      "title": "SchoolMeta",
+      "description": "Metadata inisialisasi sekolah SMA Negeri 1 Alalak dan daftar anggota aktif.",
+      "type": "object",
+      "properties": {
+        "initialized": { "type": "boolean" },
+        "activeYearNumericId": { "type": "number" },
+        "adminEmail": { "type": "string", "maxLength": 160 },
+        "adminUids": { "type": "array" },
+        "memberEmails": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["initialized", "activeYearNumericId", "adminEmail", "adminUids", "memberEmails", "memberUids", "updatedAt"]
+    },
+    "AdminProfile": {
+      "title": "AdminProfile",
+      "description": "Profil akun Admin Sekolah yang terverifikasi.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nip": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "nip", "createdAt", "updatedAt"]
+    },
+    "TeacherProfile": {
+      "title": "TeacherProfile",
+      "description": "Data akun guru mata pelajaran dan kelas ampuannya.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "username": { "type": "string", "maxLength": 60 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "nip": { "type": "string", "maxLength": 40 },
+        "authUid": { "type": "string", "maxLength": 128 },
+        "adminUids": { "type": "array" },
+        "subjectId": { "type": "number" },
+        "subjectName": { "type": "string", "maxLength": 80 },
+        "subjectCode": { "type": "string", "maxLength": 20 },
+        "accentColor": { "type": "string", "maxLength": 20 },
+        "hasLab": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "classIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "numericId",
+        "name",
+        "username",
+        "email",
+        "nip",
+        "authUid",
+        "adminUids",
+        "subjectId",
+        "subjectName",
+        "subjectCode",
+        "accentColor",
+        "hasLab",
+        "isActive",
+        "classIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserBinding": {
+      "title": "UserBinding",
+      "description": "Pemetaan UID Firebase Auth terverifikasi ke peran admin atau guru aktif.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "guru"] },
+        "teacherDocId": { "type": "string", "maxLength": 128 },
+        "numericTeacherId": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "teacherDocId", "numericTeacherId", "isActive", "updatedAt"]
+    },
+    "AcademicYear": {
+      "title": "AcademicYear",
+      "description": "Referensi tahun ajaran dan semester sekolah.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "name": { "type": "string", "minLength": 4, "maxLength": 30 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "isActive": { "type": "boolean" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "memberEmails": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "name", "semester", "isActive", "startDate", "endDate", "memberEmails", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Referensi mata pelajaran sekolah.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "accentColor": { "type": "string", "maxLength": 20 },
+        "hasLab": { "type": "boolean" },
+        "memberEmails": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "code", "name", "accentColor", "hasLab", "memberEmails", "memberUids", "createdAt", "updatedAt"]
+    },
+    "SchoolClass": {
+      "title": "SchoolClass",
+      "description": "Data kelas dan daftar UID/email guru yang mengampu kelas tersebut.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "gradeLevel": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "jurusan": { "type": "string", "maxLength": 40 },
+        "academicYearId": { "type": "number" },
+        "teacherEmails": { "type": "array" },
+        "teacherUids": { "type": "array" },
+        "adminUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "name", "gradeLevel", "jurusan", "academicYearId", "teacherEmails", "teacherUids", "adminUids", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Data siswa per kelas yang hanya dapat diakses Admin dan guru pengampu kelas terkait.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "nis": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "gender": { "type": "string", "enum": ["L", "P"] },
+        "classId": { "type": "number" },
+        "className": { "type": "string", "maxLength": 40 },
+        "classJurusan": { "type": "string", "maxLength": 40 },
+        "teacherEmails": { "type": "array" },
+        "teacherUids": { "type": "array" },
+        "adminUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "nis", "name", "gender", "classId", "className", "classJurusan", "teacherEmails", "teacherUids", "adminUids", "createdAt", "updatedAt"]
+    },
+    "UploadedFile": {
+      "title": "UploadedFile",
+      "description": "Lampiran berkas dan foto jurnal terkompresi milik guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "originalName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sizeBytes": { "type": "number" },
+        "dataBase64": { "type": "string", "minLength": 1, "maxLength": 900000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "originalName", "mimeType", "sizeBytes", "dataBase64", "createdAt", "updatedAt"]
+    },
+    "AcademicCalendar": {
+      "title": "AcademicCalendar",
+      "description": "Agenda kalender pendidikan pribadi guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYearId": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "eventDate": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "category": { "type": "string", "enum": ["Efektif", "Libur", "Ujian", "Kegiatan Sekolah"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "academicYearId", "title", "eventDate", "endDate", "category", "notes", "createdAt", "updatedAt"]
+    },
+    "EffectiveWeek": {
+      "title": "EffectiveWeek",
+      "description": "Perhitungan minggu efektif pembelajaran guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYearId": { "type": "number" },
+        "monthName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "totalWeeks": { "type": "number" },
+        "nonEffectiveWeeks": { "type": "number" },
+        "effectiveWeeks": { "type": "number" },
+        "hoursPerWeek": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "academicYearId", "monthName", "totalWeeks", "nonEffectiveWeeks", "effectiveWeeks", "hoursPerWeek", "notes", "createdAt", "updatedAt"]
+    },
+    "CurriculumDoc": {
+      "title": "CurriculumDoc",
+      "description": "Dokumen perencanaan kurikulum (CP, TP, ATP, Prota, Promes, Modul Ajar, KKTP).",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYearId": { "type": "number" },
+        "docType": { "type": "string", "enum": ["CP", "TP", "ATP", "PROTA", "PROMES", "MODUL_AJAR", "KKTP"] },
+        "classLevel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "code": { "type": "string", "maxLength": 40 },
+        "content": { "type": "object" },
+        "status": { "type": "string", "enum": ["Selesai", "Draf", "Perlu Revisi"] },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "fileId": { "type": "number" },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "academicYearId", "docType", "classLevel", "title", "code", "content", "status", "dueDate", "fileName", "createdAt", "updatedAt"]
+    },
+    "TeachingSchedule": {
+      "title": "TeachingSchedule",
+      "description": "Jadwal mengajar mingguan guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "number" },
+        "className": { "type": "string", "maxLength": 40 },
+        "dayOfWeek": { "type": "number" },
+        "periodLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "startTime": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "endTime": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "room": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "classId", "className", "dayOfWeek", "periodLabel", "startTime", "endTime", "room", "createdAt", "updatedAt"]
+    },
+    "TeachingJournal": {
+      "title": "TeachingJournal",
+      "description": "Jurnal mengajar guru beserta dokumentasi foto kelas.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "number" },
+        "className": { "type": "string", "maxLength": 40 },
+        "date": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "periodLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "learningOutcome": { "type": "string", "maxLength": 500 },
+        "method": { "type": "string", "maxLength": 120 },
+        "obstacles": { "type": "string", "maxLength": 500 },
+        "followUp": { "type": "string", "maxLength": 500 },
+        "presentCount": { "type": "number" },
+        "absentCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Terlaksana", "Tertunda"] },
+        "photoFileId": { "type": "number" },
+        "photoName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "classId", "className", "date", "periodLabel", "topic", "learningOutcome", "method", "obstacles", "followUp", "presentCount", "absentCount", "status", "photoName", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Rekam presensi harian siswa per guru.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "number" },
+        "studentId": { "type": "number" },
+        "date": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "status": { "type": "string", "enum": ["H", "I", "S", "A"] },
+        "note": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "classId", "studentId", "date", "status", "note", "updatedAt"]
+    },
+    "AttitudeNote": {
+      "title": "AttitudeNote",
+      "description": "Catatan sikap dan perkembangan karakter siswa oleh guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "number" },
+        "className": { "type": "string", "maxLength": 40 },
+        "studentId": { "type": "number" },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "nis": { "type": "string", "maxLength": 30 },
+        "date": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "dimension": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "polarity": { "type": "string", "enum": ["Positif", "Perlu Pembinaan"] },
+        "note": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "followUp": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "classId", "className", "studentId", "studentName", "nis", "date", "dimension", "polarity", "note", "followUp", "createdAt", "updatedAt"]
+    },
+    "LearningMaterial": {
+      "title": "LearningMaterial",
+      "description": "Bahan ajar, LKPD, presentasi, dan tautan pembelajaran milik guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "number" },
+        "className": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "materialType": { "type": "string", "enum": ["LKPD", "Bahan Ajar", "Presentasi", "Tautan"] },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "externalUrl": { "type": "string", "maxLength": 500 },
+        "fileId": { "type": "number" },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "classId", "className", "title", "materialType", "topic", "description", "externalUrl", "fileName", "createdAt", "updatedAt"]
+    },
+    "QuestionItem": {
+      "title": "QuestionItem",
+      "description": "Bank soal pribadi guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classLevel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "questionType": { "type": "string", "enum": ["PG", "Uraian"] },
+        "difficulty": { "type": "string", "enum": ["Mudah", "Sedang", "Sulit"] },
+        "tpCode": { "type": "string", "maxLength": 40 },
+        "questionText": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "options": { "type": "array" },
+        "answerKey": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "classLevel", "questionType", "difficulty", "tpCode", "questionText", "options", "answerKey", "createdAt", "updatedAt"]
+    },
+    "ExamBlueprint": {
+      "title": "ExamBlueprint",
+      "description": "Kisi-kisi penilaian/ujian milik guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classLevel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "examName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "tpCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "indicator": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "cognitiveLevel": { "type": "string", "maxLength": 60 },
+        "questionType": { "type": "string", "enum": ["PG", "Uraian"] },
+        "questionNumbers": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "classLevel", "examName", "tpCode", "indicator", "cognitiveLevel", "questionType", "questionNumbers", "createdAt", "updatedAt"]
+    },
+    "RubricItem": {
+      "title": "RubricItem",
+      "description": "Rubrik penilaian keterampilan dan proyek guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "classLevel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "criteria": { "type": "array" },
+        "maxScore": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "title", "classLevel", "criteria", "maxScore", "createdAt", "updatedAt"]
+    },
+    "GradeRecord": {
+      "title": "GradeRecord",
+      "description": "Nilai siswa per mata pelajaran guru (T1, T2, T3, UH, UTS, KKM, N. Akhir).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "number" },
+        "studentId": { "type": "number" },
+        "academicYearId": { "type": "number" },
+        "f1": { "type": "number" },
+        "f2": { "type": "number" },
+        "f3": { "type": "number" },
+        "slm": { "type": "number" },
+        "sas": { "type": "number" },
+        "kktp": { "type": "number" },
+        "finalScore": { "type": "number" },
+        "predicate": { "type": "string", "maxLength": 4 },
+        "status": { "type": "string", "enum": ["Tuntas", "Remedial", "Pengayaan"] },
+        "reportDescription": { "type": "string", "maxLength": 1000 },
+        "remedialNote": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "classId", "studentId", "academicYearId", "f1", "f2", "f3", "slm", "sas", "kktp", "finalScore", "predicate", "status", "reportDescription", "remedialNote", "updatedAt"]
+    },
+    "GradingKkmSetting": {
+      "title": "GradingKkmSetting",
+      "description": "Pengaturan nilai KKM per kelas dan tahun ajaran milik guru.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "number" },
+        "academicYearId": { "type": "number" },
+        "kktp": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "classId", "academicYearId", "kktp", "updatedAt"]
+    },
+    "LabSchedule": {
+      "title": "LabSchedule",
+      "description": "Jadwal penggunaan laboratorium praktikum guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "number" },
+        "className": { "type": "string", "maxLength": 40 },
+        "date": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "timeSlot": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "status": { "type": "string", "enum": ["Terjadwal", "Selesai", "Dibatalkan"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "classId", "className", "date", "timeSlot", "title", "status", "createdAt", "updatedAt"]
+    },
+    "LabGuide": {
+      "title": "LabGuide",
+      "description": "Petunjuk praktikum laboratorium guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "classLevel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "objective": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "toolsMaterials": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "procedureSteps": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "safetyNotes": { "type": "string", "maxLength": 1000 },
+        "fileId": { "type": "number" },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "title", "classLevel", "objective", "toolsMaterials", "procedureSteps", "safetyNotes", "fileName", "createdAt", "updatedAt"]
+    },
+    "LabInventory": {
+      "title": "LabInventory",
+      "description": "Inventaris alat dan bahan laboratorium guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["Alat", "Bahan"] },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "condition": { "type": "string", "enum": ["Baik", "Rusak Ringan", "Habis/Perlu Beli"] },
+        "location": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "itemName", "category", "quantity", "unit", "condition", "location", "createdAt", "updatedAt"]
+    },
+    "LabDamageLog": {
+      "title": "LabDamageLog",
+      "description": "Catatan kerusakan alat laboratorium guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "classId": { "type": "number" },
+        "className": { "type": "string", "maxLength": 40 },
+        "reportDate": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "severity": { "type": "string", "enum": ["Ringan", "Sedang", "Berat"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Dilaporkan", "Dalam Perbaikan", "Selesai"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "itemName", "className", "reportDate", "severity", "description", "status", "createdAt", "updatedAt"]
+    },
+    "LabRule": {
+      "title": "LabRule",
+      "description": "Tata tertib laboratorium praktikum guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ruleOrder": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "ruleOrder", "title", "description", "createdAt", "updatedAt"]
+    },
+    "TeacherDocument": {
+      "title": "TeacherDocument",
+      "description": "Portofolio dokumen kinerja, SK tugas, refleksi, dan sertifikat guru.",
+      "type": "object",
+      "properties": {
+        "numericId": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["SK Tugas", "Refleksi Mengajar", "Dokumen Kinerja", "Sertifikat"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "docDate": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Lengkap", "Draf"] },
+        "fileId": { "type": "number" },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["numericId", "ownerUid", "category", "title", "docDate", "dueDate", "notes", "status", "fileName", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/schoolMeta/{docId}": {
+      "schema": { "$ref": "#/entities/SchoolMeta" },
+      "description": "Status inisialisasi data sekolah dan daftar anggota terotorisasi."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminProfile" },
+      "description": "Profil Admin Sekolah."
+    },
+    "/teacherProfiles/{teacherDocId}": {
+      "schema": { "$ref": "#/entities/TeacherProfile" },
+      "description": "Profil guru mata pelajaran yang dikelola Admin."
+    },
+    "/userBindings/{uid}": {
+      "schema": { "$ref": "#/entities/UserBinding" },
+      "description": "Pemetaan UID Auth ke profil Admin atau Guru aktif."
+    },
+    "/academicYears/{yearDocId}": {
+      "schema": { "$ref": "#/entities/AcademicYear" },
+      "description": "Daftar tahun ajaran."
+    },
+    "/subjects/{subjectDocId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Daftar mata pelajaran."
+    },
+    "/classes/{classDocId}": {
+      "schema": { "$ref": "#/entities/SchoolClass" },
+      "description": "Daftar kelas dan daftar email pengampu."
+    },
+    "/students/{studentDocId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Data siswa per kelas."
+    },
+    "/uploadedFiles/{fileDocId}": {
+      "schema": { "$ref": "#/entities/UploadedFile" },
+      "description": "Lampiran berkas dan foto jurnal milik guru."
+    },
+    "/academicCalendars/{docId}": {
+      "schema": { "$ref": "#/entities/AcademicCalendar" },
+      "description": "Agenda kalender pendidikan milik guru."
+    },
+    "/effectiveWeeks/{docId}": {
+      "schema": { "$ref": "#/entities/EffectiveWeek" },
+      "description": "Minggu efektif pembelajaran milik guru."
+    },
+    "/curriculumDocs/{docId}": {
+      "schema": { "$ref": "#/entities/CurriculumDoc" },
+      "description": "Dokumen kurikulum milik guru."
+    },
+    "/teachingSchedules/{docId}": {
+      "schema": { "$ref": "#/entities/TeachingSchedule" },
+      "description": "Jadwal mengajar milik guru."
+    },
+    "/teachingJournals/{docId}": {
+      "schema": { "$ref": "#/entities/TeachingJournal" },
+      "description": "Jurnal mengajar milik guru."
+    },
+    "/attendances/{docId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Presensi siswa milik guru."
+    },
+    "/attitudeNotes/{docId}": {
+      "schema": { "$ref": "#/entities/AttitudeNote" },
+      "description": "Catatan sikap siswa milik guru."
+    },
+    "/learningMaterials/{docId}": {
+      "schema": { "$ref": "#/entities/LearningMaterial" },
+      "description": "Bahan ajar dan LKPD milik guru."
+    },
+    "/questionBank/{docId}": {
+      "schema": { "$ref": "#/entities/QuestionItem" },
+      "description": "Bank soal milik guru."
+    },
+    "/examBlueprints/{docId}": {
+      "schema": { "$ref": "#/entities/ExamBlueprint" },
+      "description": "Kisi-kisi ujian milik guru."
+    },
+    "/rubrics/{docId}": {
+      "schema": { "$ref": "#/entities/RubricItem" },
+      "description": "Rubrik penilaian milik guru."
+    },
+    "/grades/{docId}": {
+      "schema": { "$ref": "#/entities/GradeRecord" },
+      "description": "Nilai siswa per kelas dan tahun ajaran milik guru."
+    },
+    "/gradingKkmSettings/{docId}": {
+      "schema": { "$ref": "#/entities/GradingKkmSetting" },
+      "description": "Pengaturan KKM per kelas milik guru."
+    },
+    "/labSchedules/{docId}": {
+      "schema": { "$ref": "#/entities/LabSchedule" },
+      "description": "Jadwal laboratorium milik guru."
+    },
+    "/labGuides/{docId}": {
+      "schema": { "$ref": "#/entities/LabGuide" },
+      "description": "Petunjuk praktikum milik guru."
+    },
+    "/labInventory/{docId}": {
+      "schema": { "$ref": "#/entities/LabInventory" },
+      "description": "Inventaris alat/bahan laboratorium milik guru."
+    },
+    "/labDamageLogs/{docId}": {
+      "schema": { "$ref": "#/entities/LabDamageLog" },
+      "description": "Laporan kerusakan alat laboratorium milik guru."
+    },
+    "/labRules/{docId}": {
+      "schema": { "$ref": "#/entities/LabRule" },
+      "description": "Tata tertib laboratorium milik guru."
+    },
+    "/teacherDocuments/{docId}": {
+      "schema": { "$ref": "#/entities/TeacherDocument" },
+      "description": "Dokumen kinerja dan sertifikat milik guru."
+    }
+  }
+}

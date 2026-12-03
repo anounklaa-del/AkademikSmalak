@@ -1,3 +1,11 @@
+import {
+  downloadFileFromFirestore,
+  fetchFilePreviewUrlFromFirestore,
+  firebaseApiFetch,
+  uploadFileToFirestore,
+} from './firebaseApi.ts';
+import { notifyRealtimeDomains } from './realtime.ts';
+
 let memoryToken: string | null = null;
 let onUnauthorizedCallback: (() => void) | null = null;
 const CLIENT_ID =
@@ -21,33 +29,25 @@ export function setUnauthorizedHandler(fn: (() => void) | null): void {
   onUnauthorizedCallback = fn;
 }
 
+export function triggerUnauthorized(): void {
+  onUnauthorizedCallback?.();
+}
+
 export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const headers = new Headers(options.headers || {});
-  headers.set('X-Client-Id', CLIENT_ID);
-  if (memoryToken) {
-    headers.set('Authorization', `Bearer ${memoryToken}`);
+  const result = await firebaseApiFetch<T>(path, options);
+  const method = (options.method || 'GET').toUpperCase();
+  if (method !== 'GET') {
+    if (path.startsWith('/planning')) notifyRealtimeDomains(['planning', 'dashboard']);
+    else if (path.startsWith('/teaching')) notifyRealtimeDomains(['teaching', 'dashboard']);
+    else if (path.startsWith('/grading')) notifyRealtimeDomains(['grading', 'dashboard']);
+    else if (path.startsWith('/lab')) notifyRealtimeDomains(['lab', 'dashboard']);
+    else if (path.startsWith('/documents')) notifyRealtimeDomains(['documents', 'dashboard']);
+    else if (path.startsWith('/admin')) notifyRealtimeDomains(['admin', 'auth', 'dashboard']);
   }
-  if (!(options.body instanceof FormData) && !headers.has('Content-Type') && options.body) {
-    headers.set('Content-Type', 'application/json');
-  }
-
-  const response = await fetch(`/api${path}`, {
-    ...options,
-    headers,
-  });
-
-  if (response.status === 401 && path !== '/auth/login') {
-    onUnauthorizedCallback?.();
-  }
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(data.error || `Permintaan gagal (${response.status})`);
-  }
-  return data as T;
+  return result;
 }
 
 export async function uploadFileToServer(file: File): Promise<{
@@ -56,43 +56,13 @@ export async function uploadFileToServer(file: File): Promise<{
   mime_type: string;
   size_bytes: number;
 }> {
-  const form = new FormData();
-  form.append('file', file);
-  const res = await apiFetch<{
-    file: { id: number; original_name: string; mime_type: string; size_bytes: number };
-  }>('/files/upload', {
-    method: 'POST',
-    body: form,
-  });
-  return res.file;
+  return uploadFileToFirestore(file);
 }
 
 export async function downloadProtectedFile(fileId: number, filename?: string): Promise<void> {
-  const headers = new Headers();
-  if (memoryToken) headers.set('Authorization', `Bearer ${memoryToken}`);
-  const res = await fetch(`/api/files/${fileId}`, { headers });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Gagal mengunduh berkas.');
-  }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename || `berkas-${fileId}`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  return downloadFileFromFirestore(fileId, filename);
 }
 
 export async function fetchProtectedFileUrl(fileId: number): Promise<string> {
-  const headers = new Headers();
-  if (memoryToken) headers.set('Authorization', `Bearer ${memoryToken}`);
-  const res = await fetch(`/api/files/${fileId}`, { headers });
-  if (!res.ok) {
-    throw new Error('Gagal memuat pratinjau berkas.');
-  }
-  const blob = await res.blob();
-  return URL.createObjectURL(blob);
+  return fetchFilePreviewUrlFromFirestore(fileId);
 }

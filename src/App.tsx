@@ -11,7 +11,6 @@ import {
   GraduationCap,
   HelpCircle,
   Home,
-  KeyRound,
   LogOut,
   Menu,
   Moon,
@@ -22,8 +21,11 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import { apiFetch, getAuthToken, setAuthToken, setUnauthorizedHandler } from './lib/api.ts';
+import { auth } from './lib/firebase.ts';
+import { resolveCurrentUserSession, signOutFirebase } from './lib/firebaseApi.ts';
 import { connectRealtime, disconnectRealtime, useRealtimeRefresh } from './lib/realtime.ts';
 import type { AcademicYear, ClassItem, DashboardData, PendingTask, User } from './types.ts';
 import { LoginView } from './components/LoginView.tsx';
@@ -81,6 +83,7 @@ export default function App() {
     return localStorage.getItem('theme') === 'dark';
   });
 
+  const [authInitializing, setAuthInitializing] = useState(true);
   const [user, setUser] = useState<User | null>(null);
   const [activeYear, setActiveYear] = useState<AcademicYear | undefined>(undefined);
   const [classes, setClasses] = useState<ClassItem[]>([]);
@@ -120,7 +123,7 @@ export default function App() {
 
   const handleLogout = useCallback(async (reason?: string) => {
     try {
-      await apiFetch('/auth/logout', { method: 'POST' });
+      await signOutFirebase();
     } catch {
       // ignore
     }
@@ -135,6 +138,47 @@ export default function App() {
     setShowMobileDrawer(false);
     setShowMobileProfile(false);
     setSessionMsg(reason || null);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!active) return;
+      if (!fbUser) {
+        disconnectRealtime();
+        setAuthToken(null);
+        setUser(null);
+        setClasses([]);
+        setPendingTasks([]);
+        setAuthInitializing(false);
+        return;
+      }
+
+      try {
+        const session = await resolveCurrentUserSession();
+        if (!active) return;
+        if (session) {
+          setAuthToken(session.token);
+          setUser(session.user);
+          setActiveYear(session.activeYear);
+          setClasses(session.classes);
+        } else {
+          setAuthToken(null);
+          setUser(null);
+        }
+      } catch {
+        if (!active) return;
+        setAuthToken(null);
+        setUser(null);
+      } finally {
+        if (active) setAuthInitializing(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -255,6 +299,15 @@ export default function App() {
     setShowNotif(false);
   };
 
+  if (authInitializing) {
+    return (
+      <div className="min-h-screen bg-[#F1F5F9] dark:bg-slate-950 flex flex-col items-center justify-center gap-3 p-6 text-slate-600 dark:text-slate-300">
+        <SchoolEmblem className="w-14 h-14 animate-pulse" />
+        <p className="font-display font-semibold text-sm">Memuat sesi Administrasi Guru...</p>
+      </div>
+    );
+  }
+
   if (!user) {
     return (
       <LoginView
@@ -263,6 +316,7 @@ export default function App() {
         sessionMessage={sessionMsg}
         onLoginSuccess={(payload) => {
           setSessionMsg(null);
+          setAuthToken(payload.token);
           setUser(payload.user);
           setActiveYear(payload.activeYear);
           setClasses(payload.classes);
@@ -483,7 +537,7 @@ export default function App() {
                     className="w-full px-3.5 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
                   >
                     <HelpCircle className="w-3.5 h-3.5" />
-                    <span>Panduan & RLS Supabase</span>
+                    <span>Panduan & Keamanan Firebase</span>
                   </button>
                   <button
                     type="button"
@@ -493,8 +547,8 @@ export default function App() {
                     }}
                     className="w-full px-3.5 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
                   >
-                    <KeyRound className="w-3.5 h-3.5" />
-                    <span>Pengaturan & Kata Sandi</span>
+                    <Settings className="w-3.5 h-3.5" />
+                    <span>Pengaturan & Profil</span>
                   </button>
                   <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
                   <button
@@ -710,7 +764,7 @@ export default function App() {
             <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
               <div>
                 <p className="font-semibold text-sm">{user.name}</p>
-                <p className="text-xs text-slate-500">@{user.username || user.email.split('@')[0]}</p>
+                <p className="text-xs text-slate-500 font-mono">@{user.username || user.email.split('@')[0]}</p>
               </div>
               <button
                 type="button"
@@ -729,7 +783,7 @@ export default function App() {
               className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <HelpCircle className="w-4 h-4" />
-              <span>Panduan & RLS Supabase</span>
+              <span>Panduan & Keamanan Firebase</span>
             </button>
             <button
               type="button"
@@ -737,7 +791,7 @@ export default function App() {
               className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <Settings className="w-4 h-4" />
-              <span>Pengaturan & Kata Sandi</span>
+              <span>Pengaturan & Profil</span>
             </button>
             <button
               type="button"

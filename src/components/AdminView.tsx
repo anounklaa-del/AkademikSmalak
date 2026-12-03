@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
   Calendar,
   Check,
@@ -16,7 +17,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { apiFetch, getAuthToken } from '../lib/api.ts';
+import { apiFetch } from '../lib/api.ts';
+import { parseStudentCsvText } from '../lib/firebaseCsvSeed.ts';
 import { useRealtimeRefresh } from '../lib/realtime.ts';
 import {
   downloadStudentImportTemplate,
@@ -34,6 +36,8 @@ interface AdminTeacher {
   username?: string;
   email: string;
   nip: string;
+  has_auth?: boolean;
+  is_synthetic_email?: boolean;
   subject_id: number | null;
   subject_name: string | null;
   accent_color: string | null;
@@ -91,9 +95,10 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
 
   // Teacher form
   const [tName, setTName] = useState('');
-  const [tEmail, setTEmail] = useState('');
+  const [tUsername, setTUsername] = useState('');
+  const [tPassword, setTPassword] = useState('');
   const [tNip, setTNip] = useState('');
-  const [tPass, setTPass] = useState('');
+  const [tIsActive, setTIsActive] = useState(true);
   const [tSubjId, setTSubjId] = useState<number>(0);
   const [tClassIds, setTClassIds] = useState<number[]>([]);
   const [useNewSubject, setUseNewSubject] = useState(false);
@@ -128,10 +133,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
   const [ySem, setYSem] = useState<'Ganjil' | 'Genap'>('Genap');
   const [yStart, setYStart] = useState('2027-01-04');
   const [yEnd, setYEnd] = useState('2027-06-18');
-
-  // Password reset prompt
-  const [resetTeacherId, setResetTeacherId] = useState<number | null>(null);
-  const [resetNewPass, setResetNewPass] = useState('');
 
   useEffect(() => {
     setSubTab(initialSubTab);
@@ -198,6 +199,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
         const q = teacherSearch.toLowerCase();
         return (
           t.name.toLowerCase().includes(q) ||
+          (t.username || '').toLowerCase().includes(q) ||
+          t.email.toLowerCase().includes(q) ||
           t.nip.toLowerCase().includes(q) ||
           (t.subject_name || '').toLowerCase().includes(q)
         );
@@ -240,9 +243,10 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
   const openCreateTeacher = () => {
     setEditingTeacher(null);
     setTName('');
-    setTEmail('');
+    setTUsername('');
+    setTPassword('');
     setTNip('');
-    setTPass('');
+    setTIsActive(true);
     setTSubjId(subjects[0]?.id || 0);
     setTClassIds([]);
     setUseNewSubject(subjects.length === 0);
@@ -257,9 +261,10 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
   const openEditTeacher = (t: AdminTeacher) => {
     setEditingTeacher(t);
     setTName(t.name);
-    setTEmail(t.username || t.email.split('@')[0]);
+    setTUsername(t.username || (t.email ? t.email.split('@')[0] : ''));
+    setTPassword('');
     setTNip(t.nip);
-    setTPass('');
+    setTIsActive(Boolean(t.is_active));
     setTSubjId(t.subject_id || subjects[0]?.id || 0);
     setTClassIds(t.class_ids);
     setUseNewSubject(false);
@@ -275,6 +280,21 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
     e.preventDefault();
     setError(null);
     setTeacherModalError(null);
+
+    const cleanLogin = tUsername.trim().toLowerCase().replace(/\s+/g, '');
+    if (!cleanLogin || cleanLogin.length < 3) {
+      setTeacherModalError('Username login guru wajib diisi (minimal 3 karakter tanpa spasi).');
+      return;
+    }
+
+    if (!editingTeacher && tPassword.length < 8) {
+      setTeacherModalError('Kata sandi awal guru wajib diisi minimal 8 karakter.');
+      return;
+    }
+    if (editingTeacher && !editingTeacher.has_auth && tPassword && tPassword.length < 8) {
+      setTeacherModalError('Kata sandi aktivasi minimal 8 karakter.');
+      return;
+    }
 
     if (useNewSubject && !newSubjName.trim()) {
       setTeacherModalError('Nama mata pelajaran baru wajib diisi.');
@@ -302,30 +322,33 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
         await apiFetch(`/admin/teachers/${editingTeacher.id}`, {
           method: 'PUT',
           body: JSON.stringify({
-            name: tName,
-            nip: tNip,
+            name: tName.trim(),
+            username: cleanLogin,
+            nip: tNip.trim(),
+            ...(tPassword ? { password: tPassword } : {}),
             ...subjectPayload,
             class_ids: tClassIds,
-            is_active: true,
+            is_active: tIsActive,
           }),
         });
-        setFeedback(`Data guru ${tName} berhasil diperbarui.`);
+        setFeedback(`Data guru ${tName.trim()} berhasil diperbarui.`);
       } else {
-        await apiFetch('/admin/teachers', {
+        const res = await apiFetch<{ username?: string }>('/admin/teachers', {
           method: 'POST',
           body: JSON.stringify({
-            name: tName,
-            username: tEmail,
-            nip: tNip,
-            password: tPass,
+            name: tName.trim(),
+            username: cleanLogin,
+            password: tPassword,
+            nip: tNip.trim(),
             ...subjectPayload,
             class_ids: tClassIds,
           }),
         });
+        const shownUser = res.username || cleanLogin;
         setFeedback(
           useNewSubject
-            ? `Akun guru ${tName} & mata pelajaran "${newSubjName.trim()}" berhasil ditambahkan.`
-            : 'Akun guru baru berhasil dibuat.'
+            ? `Akun guru ${tName.trim()} (@${shownUser}) & mata pelajaran "${newSubjName.trim()}" berhasil dibuat.`
+            : `Akun guru ${tName.trim()} (@${shownUser}) berhasil dibuat dan siap login.`
         );
       }
       setShowTeacherModal(false);
@@ -343,16 +366,77 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
     setError(null);
     setImportMsg(null);
     try {
-      const form = new FormData();
-      form.append('file', file);
-      const token = getAuthToken();
-      const res = await fetch('/api/admin/students/import', {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: form,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Impor gagal.');
+      type ImportItem = {
+        rowNum: number;
+        nis: string;
+        name: string;
+        gender: 'L' | 'P';
+        className: string;
+        jurusan?: string;
+      };
+      let items: ImportItem[] = [];
+
+      if (file.name.toLowerCase().endsWith('.csv')) {
+        const csvRecords = parseStudentCsvText(await file.text());
+        if (csvRecords.length > 0) {
+          items = csvRecords.map((r, idx) => ({
+            rowNum: idx + 2,
+            nis: r.nisn,
+            name: r.name,
+            gender: r.gender,
+            className: r.className,
+            jurusan: r.jurusan,
+          }));
+        }
+      }
+
+      if (items.length === 0) {
+        const buffer = await file.arrayBuffer();
+        const workbook = XLSX.read(buffer, { type: 'array' });
+        const sheetName = workbook.SheetNames[0];
+        if (!sheetName) throw new Error('Berkas Excel tidak memiliki lembar kerja.');
+        const sheet = workbook.Sheets[sheetName];
+        const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+
+        items = rawRows.map((row, idx) => {
+          const norm = new Map<string, string>();
+          for (const [k, v] of Object.entries(row)) {
+            norm.set(k.trim().toLowerCase(), String(v ?? '').trim());
+          }
+          const getCol = (candidates: string[]) => {
+            for (const c of candidates) {
+              const direct = norm.get(c);
+              if (direct) return direct;
+            }
+            for (const [key, val] of norm.entries()) {
+              if (val && candidates.some((c) => key.includes(c))) return val;
+            }
+            return '';
+          };
+          const nis = getCol(['nisn', 'nis', 'nis / nisn', 'nis/nisn', 'no peserta']);
+          const name = getCol(['nama lengkap', 'nama peserta', 'nama siswa', 'nama', 'name']);
+          const className = getCol(['kelas', 'class', 'rombel']);
+          const jurusan = getCol(['jurusan', 'peminatan', 'program']);
+          const genderRaw = getCol(['l/p', 'lp', 'jenis kelamin', 'jk', 'gender']).toUpperCase();
+          const gender: 'L' | 'P' = genderRaw.startsWith('P') || genderRaw.includes('PEREMPUAN') ? 'P' : 'L';
+          return {
+            rowNum: idx + 2,
+            nis,
+            name,
+            gender,
+            className,
+            jurusan,
+          };
+        });
+      }
+
+      const data = await apiFetch<{ importedCount: number; updatedCount: number; errors?: string[] }>(
+        '/admin/students/import',
+        {
+          method: 'POST',
+          body: JSON.stringify({ items }),
+        }
+      );
       setImportMsg(
         `Impor selesai: ${data.importedCount} siswa ditambahkan, ${data.updatedCount} diperbarui.${
           data.errors?.length ? ` (${data.errors.length} baris dilewati: ${data.errors[0]})` : ''
@@ -374,7 +458,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
   const teacherExportHeaders = ['No', 'Username', 'Nama Guru', 'NIP', 'Mata Pelajaran', 'Jenjang', 'Status'];
   const teacherExportRows = filteredTeachers.map((t, idx) => [
     idx + 1,
-    t.username || t.email.split('@')[0],
+    t.username || t.email,
     t.name,
     t.nip || '-',
     t.subject_name || '-',
@@ -661,7 +745,10 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
                           </td>
                           <td className="py-3 px-3.5">
                             <div className="font-semibold text-slate-900 dark:text-slate-100">{t.name}</div>
-                            <div className="text-[11px] text-slate-400">@{t.username || t.email.split('@')[0]}</div>
+                            <div className="text-[11px] text-slate-400 font-mono">
+                              @{t.username || t.email.split('@')[0]}
+                              {!t.is_synthetic_email && t.email ? ` · ${t.email}` : ''}
+                            </div>
                           </td>
                           <td className="py-3 px-3.5 font-mono tabular-nums text-xs text-slate-700 dark:text-slate-300">
                             {t.nip || '-'}
@@ -683,6 +770,26 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
                           </td>
                           <td className="py-3 px-3.5">
                             <div className="flex items-center justify-end gap-1.5">
+                              {!t.is_synthetic_email && t.has_auth && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    setError(null);
+                                    try {
+                                      await apiFetch(`/admin/teachers/${t.id}/reset-password`, {
+                                        method: 'POST',
+                                      });
+                                      setFeedback(`Tautan reset kata sandi telah dikirim ke ${t.email}.`);
+                                    } catch (err) {
+                                      setError(err instanceof Error ? err.message : 'Gagal mengirim reset sandi.');
+                                    }
+                                  }}
+                                  title="Kirim email reset kata sandi"
+                                  className="w-8 h-8 rounded-lg bg-amber-500 hover:bg-amber-600 text-white flex items-center justify-center"
+                                >
+                                  <KeyRound className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => openEditTeacher(t)}
@@ -690,17 +797,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
                                 className="w-8 h-8 rounded-lg bg-[#0D6EFD] hover:bg-blue-700 text-white flex items-center justify-center"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setResetTeacherId(resetTeacherId === t.id ? null : t.id);
-                                  setResetNewPass('');
-                                }}
-                                title="Reset kata sandi"
-                                className="w-8 h-8 rounded-lg bg-amber-500 hover:bg-amber-600 text-white flex items-center justify-center"
-                              >
-                                <KeyRound className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 type="button"
@@ -716,47 +812,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
                             </div>
                           </td>
                         </tr>
-                        {resetTeacherId === t.id && (
-                          <tr className="bg-amber-50/60 dark:bg-slate-800/50">
-                            <td colSpan={8} className="py-2.5 px-4">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-xs font-medium">Reset Sandi {t.name}:</span>
-                                <input
-                                  type="password"
-                                  value={resetNewPass}
-                                  onChange={(e) => setResetNewPass(e.target.value)}
-                                  placeholder="Kata sandi baru (min. 8 karakter)"
-                                  className="min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    try {
-                                      await apiFetch(`/admin/teachers/${t.id}/reset-password`, {
-                                        method: 'POST',
-                                        body: JSON.stringify({ newPassword: resetNewPass }),
-                                      });
-                                      setResetTeacherId(null);
-                                      setFeedback(`Kata sandi ${t.name} berhasil direset.`);
-                                    } catch (err) {
-                                      setError(err instanceof Error ? err.message : 'Gagal reset sandi.');
-                                    }
-                                  }}
-                                  className="min-h-[34px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
-                                >
-                                  Simpan Sandi
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setResetTeacherId(null)}
-                                  className="text-xs text-slate-500 px-2"
-                                >
-                                  Batal
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
                       </React.Fragment>
                     );
                   })}
@@ -1488,36 +1543,77 @@ export const AdminView: React.FC<AdminViewProps> = ({ initialSubTab = 'guru' }) 
                 className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <input
-                  type="text"
-                  required
-                  disabled={Boolean(editingTeacher)}
-                  value={tEmail}
-                  onChange={(e) => setTEmail(e.target.value)}
-                  placeholder="Username login (mis. budi)"
-                  className="min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm disabled:opacity-60"
-                />
-                <input
-                  type="text"
-                  value={tNip}
-                  onChange={(e) => setTNip(e.target.value)}
-                  placeholder="NIP"
-                  className="min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono"
-                />
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Username Login (atau Email)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    disabled={Boolean(editingTeacher?.has_auth)}
+                    value={tUsername}
+                    onChange={(e) => setTUsername(e.target.value.replace(/\s+/g, ''))}
+                    placeholder="mis. budi.biologi"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono disabled:opacity-60"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">NIP</label>
+                  <input
+                    type="text"
+                    value={tNip}
+                    onChange={(e) => setTNip(e.target.value)}
+                    placeholder="NIP"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono"
+                  />
+                </div>
               </div>
 
-              {!editingTeacher && (
+              {!editingTeacher ? (
                 <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Kata Sandi Awal (min. 8 karakter)
+                  </label>
                   <input
                     type="password"
                     required
                     minLength={8}
-                    value={tPass}
-                    onChange={(e) => setTPass(e.target.value)}
-                    placeholder="Kata sandi akun guru (minimal 8 karakter)"
+                    value={tPassword}
+                    onChange={(e) => setTPassword(e.target.value)}
+                    placeholder="Buat kata sandi awal untuk login guru"
                     className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
                   />
                 </div>
+              ) : !editingTeacher.has_auth ? (
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Aktifkan Login Kata Sandi (Opsional, min. 8 karakter)
+                  </label>
+                  <input
+                    type="password"
+                    minLength={8}
+                    value={tPassword}
+                    onChange={(e) => setTPassword(e.target.value)}
+                    placeholder="Isi jika ingin membuatkan kata sandi login"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                  />
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Akun login aktif dengan username <strong className="font-mono">@{tUsername}</strong>. Guru dapat mengubah kata sandi secara mandiri melalui menu <strong>Pengaturan</strong>.
+                </p>
+              )}
+
+              {editingTeacher && (
+                <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={tIsActive}
+                    onChange={(e) => setTIsActive(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300"
+                  />
+                  <span>Akun Guru Aktif (dapat mengakses portal dan kelasnya)</span>
+                </label>
               )}
 
               <div className="space-y-2">

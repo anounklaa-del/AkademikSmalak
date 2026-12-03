@@ -1,16 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { getClientId } from './api.ts';
+import { collection, onSnapshot, query, where, type Unsubscribe } from 'firebase/firestore';
+import { ADMIN_BOOTSTRAP_EMAIL, auth, db, handleFirestoreError, OperationType } from './firebase.ts';
+import { getActiveSessionContext } from './firebaseApi.ts';
 
 type SyncListener = (domains: string[]) => void;
 
 const listeners = new Set<SyncListener>();
-let activeWs: WebSocket | null = null;
-let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-let shouldReconnect = false;
-let currentToken = '';
+let activeUnsubs: Unsubscribe[] = [];
 let currentRevokeHandler: ((reason: string) => void) | null = null;
-let reconnectAttempt = 0;
-let hadConnection = false;
 
 function notifyListeners(domains: string[]) {
   for (const fn of listeners) {
@@ -22,90 +19,201 @@ function notifyListeners(domains: string[]) {
   }
 }
 
-function clearReconnectTimer() {
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-  }
+export function notifyRealtimeDomains(domains: string[]): void {
+  notifyListeners(domains);
 }
 
-function openSocket() {
-  if (!shouldReconnect || !currentToken) return;
-  if (typeof window === 'undefined') return;
-
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(currentToken)}&clientId=${encodeURIComponent(getClientId())}`;
-
-  const ws = new WebSocket(url);
-  activeWs = ws;
-
-  ws.onopen = () => {
-    const isReconnect = hadConnection;
-    hadConnection = true;
-    reconnectAttempt = 0;
-    if (isReconnect) {
-      notifyListeners(['all', 'auth', 'dashboard', 'admin', 'planning', 'teaching', 'grading', 'lab', 'documents']);
-    }
-  };
-
-  ws.onmessage = (event) => {
-    try {
-      const msg = JSON.parse(String(event.data || '{}')) as {
-        type?: string;
-        domains?: string[];
-        reason?: string;
-      };
-      if (msg.type === 'sync' && Array.isArray(msg.domains)) {
-        notifyListeners(msg.domains);
-      } else if (msg.type === 'auth:revoked') {
-        shouldReconnect = false;
-        clearReconnectTimer();
-        currentRevokeHandler?.(msg.reason || 'Sesi Anda diakhiri. Silakan masuk kembali.');
+function subscribeGuarded(
+  q: Parameters<typeof onSnapshot>[0],
+  pathLabel: string,
+  domains: string[]
+): Unsubscribe {
+  let isInitial = true;
+  return onSnapshot(
+    q as Parameters<typeof onSnapshot>[0],
+    () => {
+      if (isInitial) {
+        isInitial = false;
+        return;
       }
-    } catch {
-      // ignore malformed messages
+      notifyListeners(domains);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, pathLabel);
     }
-  };
-
-  ws.onclose = () => {
-    if (activeWs === ws) activeWs = null;
-    if (!shouldReconnect) return;
-    const delay = Math.min(15000, 1000 * Math.pow(2, reconnectAttempt));
-    reconnectAttempt++;
-    clearReconnectTimer();
-    reconnectTimer = setTimeout(openSocket, delay);
-  };
-
-  ws.onerror = () => {
-    // onclose will handle reconnection
-  };
+  );
 }
 
-export function connectRealtime(token: string, onRevoked: (reason: string) => void): void {
+export function connectRealtime(_token: string, onRevoked: (reason: string) => void): void {
   disconnectRealtime();
-  if (!token) return;
-  shouldReconnect = true;
-  currentToken = token;
+  const fbUser = auth.currentUser;
+  const ctx = getActiveSessionContext();
+  if (!fbUser || !fbUser.email || !ctx) return;
+
   currentRevokeHandler = onRevoked;
-  reconnectAttempt = 0;
-  hadConnection = false;
-  openSocket();
+  const uid = fbUser.uid;
+  const email = fbUser.email.trim().toLowerCase();
+  const isBootstrapAdmin = fbUser.emailVerified === true && email === ADMIN_BOOTSTRAP_EMAIL;
+  const unsubs: Unsubscribe[] = [];
+
+  if (ctx.role === 'admin') {
+    const adminDomains = ['admin', 'dashboard', 'auth'];
+    if (isBootstrapAdmin) {
+      unsubs.push(subscribeGuarded(collection(db, 'teacherProfiles'), 'teacherProfiles', adminDomains));
+      unsubs.push(subscribeGuarded(collection(db, 'academicYears'), 'academicYears', adminDomains));
+      unsubs.push(subscribeGuarded(collection(db, 'subjects'), 'subjects', adminDomains));
+      unsubs.push(subscribeGuarded(collection(db, 'classes'), 'classes', adminDomains));
+      unsubs.push(subscribeGuarded(collection(db, 'students'), 'students', adminDomains));
+    } else {
+      unsubs.push(
+        subscribeGuarded(
+          query(collection(db, 'teacherProfiles'), where('adminUids', 'array-contains', uid)),
+          'teacherProfiles',
+          adminDomains
+        )
+      );
+      unsubs.push(
+        subscribeGuarded(
+          query(collection(db, 'academicYears'), where('memberUids', 'array-contains', uid)),
+          'academicYears',
+          adminDomains
+        )
+      );
+      unsubs.push(
+        subscribeGuarded(
+          query(collection(db, 'subjects'), where('memberUids', 'array-contains', uid)),
+          'subjects',
+          adminDomains
+        )
+      );
+      unsubs.push(
+        subscribeGuarded(
+          query(collection(db, 'classes'), where('adminUids', 'array-contains', uid)),
+          'classes',
+          adminDomains
+        )
+      );
+      unsubs.push(
+        subscribeGuarded(
+          query(collection(db, 'students'), where('adminUids', 'array-contains', uid)),
+          'students',
+          adminDomains
+        )
+      );
+    }
+    activeUnsubs = unsubs;
+    return;
+  }
+
+  // Watch teacher's own profile for deactivation or class/subject reassignment
+  let initialProfile = true;
+  const profileQuery = fbUser.emailVerified
+    ? query(collection(db, 'teacherProfiles'), where('email', '==', email))
+    : query(collection(db, 'teacherProfiles'), where('authUid', '==', uid));
+
+  unsubs.push(
+    onSnapshot(
+      profileQuery,
+      (snap) => {
+        if (snap.empty) {
+          currentRevokeHandler?.('Akun Anda telah dihapus oleh Admin Sekolah.');
+          return;
+        }
+        const profile = snap.docs[0].data();
+        if (profile.isActive !== true) {
+          currentRevokeHandler?.('Akun Anda dinonaktifkan oleh Admin Sekolah.');
+          return;
+        }
+        if (initialProfile) {
+          initialProfile = false;
+          return;
+        }
+        notifyListeners(['auth', 'dashboard', 'teaching', 'grading']);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'teacherProfiles');
+      }
+    )
+  );
+
+  // Scoped school reference listeners (prefer UID lists; verified email only when emailVerified is true)
+  const useVerifiedEmailFallback = fbUser.emailVerified === true && ctx.classes.length > 0;
+  unsubs.push(
+    subscribeGuarded(
+      query(collection(db, 'academicYears'), where('memberUids', 'array-contains', uid)),
+      'academicYears',
+      ['auth', 'dashboard', 'planning', 'grading']
+    )
+  );
+  unsubs.push(
+    subscribeGuarded(
+      query(collection(db, 'subjects'), where('memberUids', 'array-contains', uid)),
+      'subjects',
+      ['auth', 'dashboard']
+    )
+  );
+  unsubs.push(
+    subscribeGuarded(
+      query(
+        collection(db, 'classes'),
+        useVerifiedEmailFallback ? where('teacherEmails', 'array-contains', email) : where('teacherUids', 'array-contains', uid)
+      ),
+      'classes',
+      ['auth', 'dashboard', 'teaching', 'grading']
+    )
+  );
+  unsubs.push(
+    subscribeGuarded(
+      query(
+        collection(db, 'students'),
+        useVerifiedEmailFallback ? where('teacherEmails', 'array-contains', email) : where('teacherUids', 'array-contains', uid)
+      ),
+      'students',
+      ['dashboard', 'teaching', 'grading']
+    )
+  );
+
+  // Private teacher-owned listeners
+  const ownerFilter = where('ownerUid', '==', uid);
+  unsubs.push(subscribeGuarded(query(collection(db, 'academicCalendars'), ownerFilter), 'academicCalendars', ['planning', 'dashboard']));
+  unsubs.push(subscribeGuarded(query(collection(db, 'effectiveWeeks'), ownerFilter), 'effectiveWeeks', ['planning', 'dashboard']));
+  unsubs.push(subscribeGuarded(query(collection(db, 'curriculumDocs'), ownerFilter), 'curriculumDocs', ['planning', 'dashboard']));
+
+  unsubs.push(subscribeGuarded(query(collection(db, 'teachingSchedules'), ownerFilter), 'teachingSchedules', ['teaching', 'dashboard']));
+  unsubs.push(subscribeGuarded(query(collection(db, 'teachingJournals'), ownerFilter), 'teachingJournals', ['teaching', 'dashboard']));
+  unsubs.push(subscribeGuarded(query(collection(db, 'attendances'), ownerFilter), 'attendances', ['teaching', 'dashboard']));
+  unsubs.push(subscribeGuarded(query(collection(db, 'attitudeNotes'), ownerFilter), 'attitudeNotes', ['teaching', 'dashboard']));
+  unsubs.push(subscribeGuarded(query(collection(db, 'learningMaterials'), ownerFilter), 'learningMaterials', ['teaching', 'dashboard']));
+
+  unsubs.push(subscribeGuarded(query(collection(db, 'questionBank'), ownerFilter), 'questionBank', ['grading', 'dashboard']));
+  unsubs.push(subscribeGuarded(query(collection(db, 'examBlueprints'), ownerFilter), 'examBlueprints', ['grading', 'dashboard']));
+  unsubs.push(subscribeGuarded(query(collection(db, 'rubrics'), ownerFilter), 'rubrics', ['grading', 'dashboard']));
+  unsubs.push(subscribeGuarded(query(collection(db, 'grades'), ownerFilter), 'grades', ['grading', 'dashboard']));
+  unsubs.push(subscribeGuarded(query(collection(db, 'gradingKkmSettings'), ownerFilter), 'gradingKkmSettings', ['grading', 'dashboard']));
+
+  if (ctx.user.has_lab) {
+    unsubs.push(subscribeGuarded(query(collection(db, 'labSchedules'), ownerFilter), 'labSchedules', ['lab', 'dashboard']));
+    unsubs.push(subscribeGuarded(query(collection(db, 'labGuides'), ownerFilter), 'labGuides', ['lab', 'dashboard']));
+    unsubs.push(subscribeGuarded(query(collection(db, 'labInventory'), ownerFilter), 'labInventory', ['lab', 'dashboard']));
+    unsubs.push(subscribeGuarded(query(collection(db, 'labDamageLogs'), ownerFilter), 'labDamageLogs', ['lab', 'dashboard']));
+    unsubs.push(subscribeGuarded(query(collection(db, 'labRules'), ownerFilter), 'labRules', ['lab', 'dashboard']));
+  }
+
+  unsubs.push(subscribeGuarded(query(collection(db, 'teacherDocuments'), ownerFilter), 'teacherDocuments', ['documents', 'dashboard']));
+
+  activeUnsubs = unsubs;
 }
 
 export function disconnectRealtime(): void {
-  shouldReconnect = false;
-  currentToken = '';
   currentRevokeHandler = null;
-  hadConnection = false;
-  clearReconnectTimer();
-  if (activeWs) {
+  for (const unsub of activeUnsubs) {
     try {
-      activeWs.close();
+      unsub();
     } catch {
       // ignore
     }
-    activeWs = null;
   }
+  activeUnsubs = [];
 }
 
 export function useRealtimeRefresh(domains: string[], onRefresh: () => void): void {
@@ -123,7 +231,7 @@ export function useRealtimeRefresh(domains: string[], onRefresh: () => void): vo
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         fnRef.current();
-      }, 120);
+      }, 150);
     };
 
     listeners.add(handler);

@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, KeyRound, Lock, Moon, ShieldCheck, Sun, User as UserIcon } from 'lucide-react';
-import { apiFetch, setAuthToken } from '../lib/api.ts';
+import { Eye, EyeOff, KeyRound, Lock, Moon, ShieldCheck, Sun, User as UserIcon, UserPlus } from 'lucide-react';
+import { setAuthToken } from '../lib/api.ts';
+import {
+  setupFirstAdminAccount,
+  signInWithGooglePopup,
+  signInWithUsernameAndPassword,
+} from '../lib/firebaseApi.ts';
 import type { AcademicYear, ClassItem, User } from '../types.ts';
 import { SchoolEmblem } from './AppIllustrations.tsx';
 
@@ -22,101 +27,74 @@ export const LoginView: React.FC<LoginViewProps> = ({
   onLoginSuccess,
   sessionMessage,
 }) => {
+  const [mode, setMode] = useState<'login' | 'first-admin'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [showPass, setShowPass] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+
+  // First-run admin setup fields
+  const [adminUsername, setAdminUsername] = useState('admin');
+  const [adminName, setAdminName] = useState('Admin SMA Negeri 1 Alalak');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(sessionMessage || null);
 
-  const [showReset, setShowReset] = useState(false);
-  const [resetUsername, setResetUsername] = useState('');
-  const [resetStep, setResetStep] = useState<'request' | 'confirm'>('request');
-  const [resetCode, setResetCode] = useState('');
-  const [previewCode, setPreviewCode] = useState<string | null>(null);
-  const [newPassword, setNewPassword] = useState('');
-  const [resetMsg, setResetMsg] = useState<string | null>(null);
-  const [resetErr, setResetErr] = useState<string | null>(null);
-  const [resetBusy, setResetBusy] = useState(false);
-
-  const performLogin = async (loginUsername: string, loginPass: string) => {
+  const handlePasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
-    if (!loginUsername.trim() || !loginPass) {
-      setError('Mohon masukkan username dan kata sandi Anda.');
-      return;
-    }
     setLoading(true);
     try {
-      const data = await apiFetch<{
-        token: string;
-        user: User;
-        activeYear?: AcademicYear;
-        classes: ClassItem[];
-      }>('/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ username: loginUsername.trim(), password: loginPass }),
-      });
+      const data = await signInWithUsernameAndPassword(username, password);
       setAuthToken(data.token);
       onLoginSuccess(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal masuk ke sistem.');
+      setError(err instanceof Error ? err.message : 'Gagal masuk ke portal sekolah.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSetupFirstAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
-    void performLogin(username, password);
-  };
+    setError(null);
+    if (adminPassword.length < 8) {
+      setError('Kata sandi Admin minimal 8 karakter.');
+      return;
+    }
+    if (adminPassword !== adminConfirmPassword) {
+      setError('Konfirmasi kata sandi tidak cocok.');
+      return;
+    }
 
-  const handleRequestReset = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setResetErr(null);
-    setResetMsg(null);
-    setResetBusy(true);
+    setLoading(true);
     try {
-      const res = await apiFetch<{ message: string; previewResetCode?: string }>('/auth/request-reset', {
-        method: 'POST',
-        body: JSON.stringify({ username: resetUsername.trim() }),
+      const data = await setupFirstAdminAccount({
+        username: adminUsername,
+        name: adminName,
+        password: adminPassword,
       });
-      setResetMsg(res.message);
-      if (res.previewResetCode) setPreviewCode(res.previewResetCode);
-      setResetStep('confirm');
+      setAuthToken(data.token);
+      onLoginSuccess(data);
     } catch (err) {
-      setResetErr(err instanceof Error ? err.message : 'Gagal membuat kode reset.');
+      setError(err instanceof Error ? err.message : 'Gagal mengaktivasi akun Admin.');
     } finally {
-      setResetBusy(false);
+      setLoading(false);
     }
   };
 
-  const handleConfirmReset = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setResetErr(null);
-    setResetMsg(null);
-    setResetBusy(true);
+  const handleGoogleLogin = async () => {
+    setError(null);
+    setLoading(true);
     try {
-      const res = await apiFetch<{ message: string }>('/auth/reset-password', {
-        method: 'POST',
-        body: JSON.stringify({
-          username: resetUsername.trim(),
-          code: resetCode.trim(),
-          newPassword,
-        }),
-      });
-      setResetMsg(res.message);
-      setTimeout(() => {
-        setShowReset(false);
-        setUsername(resetUsername.trim());
-        setPassword('');
-        setResetStep('request');
-        setPreviewCode(null);
-        setResetCode('');
-        setNewPassword('');
-      }, 1200);
+      const data = await signInWithGooglePopup();
+      setAuthToken(data.token);
+      onLoginSuccess(data);
     } catch (err) {
-      setResetErr(err instanceof Error ? err.message : 'Gagal memperbarui kata sandi.');
+      setError(err instanceof Error ? err.message : 'Gagal masuk dengan Google.');
     } finally {
-      setResetBusy(false);
+      setLoading(false);
     }
   };
 
@@ -157,218 +135,214 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </h1>
             <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
               “Bersama Meningkatkan Mutu Pendidikan” — kelola perencanaan pembelajaran, presensi sekali klik,
-              jurnal mengajar, penilaian otomatis, dan praktikum dalam satu ruang kerja.
+              jurnal mengajar, penilaian otomatis, dan praktikum dalam satu ruang kerja cloud yang tersinkron real-time.
             </p>
           </div>
 
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-blue-600" />
-              <h2 className="font-display font-semibold text-sm">Akses Portal Sekolah</h2>
+              <h2 className="font-display font-semibold text-sm">Akses Portal Sekolah (Username & Kata Sandi)</h2>
             </div>
             <ul className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300">
               <li className="flex items-start gap-2.5">
                 <span className="w-2 h-2 rounded-full bg-blue-600 mt-1.5 shrink-0" />
-                <span>Masuk menggunakan username dan kata sandi resmi yang terdaftar di sistem sekolah.</span>
+                <span>Masuk menggunakan <strong>Username</strong> dan <strong>Kata Sandi</strong> yang telah dibuat oleh Admin Sekolah pada menu Data Guru.</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <span className="w-2 h-2 rounded-full bg-emerald-600 mt-1.5 shrink-0" />
-                <span>Admin Sekolah dapat menambah akun guru, mata pelajaran, serta pembagian kelas melalui menu Data Guru.</span>
+                <span>Setelah masuk, guru dapat mengganti kata sandi secara mandiri melalui menu Pengaturan kapan saja.</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <span className="w-2 h-2 rounded-full bg-amber-500 mt-1.5 shrink-0" />
-                <span>Setiap akun guru terisolasi di server sehingga hanya dapat mengakses kelas dan data miliknya sendiri.</span>
+                <span>Setiap akun dilindungi Firebase Authentication & Firestore Security Rules sehingga data antar guru terisolasi ketat.</span>
               </li>
             </ul>
           </div>
         </section>
 
         <section className="lg:col-span-6 lg:pl-6">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 max-w-md mx-auto lg:ml-auto lg:mr-0 shadow-xs">
-            <div className="mb-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 max-w-md mx-auto lg:ml-auto lg:mr-0 shadow-xs space-y-5">
+            <div className="text-center space-y-2">
+              <div className="flex justify-center">
+                <SchoolEmblem className="w-14 h-14" />
+              </div>
               <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
-                Masuk ke Akun Anda
+                {mode === 'login' ? 'Masuk ke Akun Anda' : 'Aktivasi Akun Admin Pertama'}
               </h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                Masukkan username dan kata sandi akun Anda.
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                {mode === 'login'
+                  ? 'Masukkan username (atau email terdaftar) dan kata sandi Anda.'
+                  : 'Buat akun Admin utama untuk menginisialisasi data sekolah dan 622 siswa.'}
               </p>
             </div>
 
             {error && (
               <div
                 role="alert"
-                className="mb-5 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300"
+                className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs sm:text-sm text-red-700 dark:text-red-300 leading-relaxed"
               >
                 {error}
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label htmlFor="login-username" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Username
-                </label>
-                <div className="relative">
-                  <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="login-username"
-                    type="text"
-                    autoComplete="username"
-                    required
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Masukkan username"
-                    className="w-full min-h-[44px] pl-10 pr-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
+            {mode === 'login' ? (
+              <form onSubmit={handlePasswordLogin} className="space-y-4">
+                <div>
+                  <label htmlFor="login-username" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Username atau Email
+                  </label>
+                  <div className="relative">
+                    <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="login-username"
+                      type="text"
+                      required
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="contoh: admin atau budi.biologi"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="login-password" className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+                <div>
+                  <label htmlFor="login-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                     Kata Sandi
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setResetUsername(username);
-                      setResetErr(null);
-                      setResetMsg(null);
-                      setShowReset(true);
-                    }}
-                    className="text-xs font-semibold text-blue-600 dark:text-sky-400 hover:underline"
-                  >
-                    Lupa kata sandi?
-                  </button>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Masukkan kata sandi"
+                      className="w-full min-h-[44px] pl-10 pr-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0D6EFD] hover:bg-blue-700 text-white font-semibold text-sm disabled:opacity-60 transition-colors flex items-center justify-center gap-2 shadow-xs"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>{loading ? 'Memeriksa Akun...' : 'Masuk ke Portal'}</span>
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleSetupFirstAdmin} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Username Admin
+                  </label>
                   <input
-                    id="login-password"
-                    type={showPass ? 'text' : 'password'}
-                    autoComplete="current-password"
+                    type="text"
                     required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Masukkan kata sandi"
-                    className="w-full min-h-[44px] pl-10 pr-11 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    value={adminUsername}
+                    onChange={(e) => setAdminUsername(e.target.value.replace(/\s+/g, ''))}
+                    placeholder="admin"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPass((v) => !v)}
-                    aria-label={showPass ? 'Sembunyikan sandi' : 'Lihat sandi'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                  >
-                    {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
                 </div>
-              </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Nama Tampilan Admin
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={adminName}
+                    onChange={(e) => setAdminName(e.target.value)}
+                    placeholder="Admin SMA Negeri 1 Alalak"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Kata Sandi (min. 8 karakter)
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={adminPassword}
+                    onChange={(e) => setAdminPassword(e.target.value)}
+                    placeholder="Minimal 8 karakter"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Ulangi Kata Sandi
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={adminConfirmPassword}
+                    onChange={(e) => setAdminConfirmPassword(e.target.value)}
+                    placeholder="Ketik ulang kata sandi"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm disabled:opacity-60 transition-colors flex items-center justify-center gap-2"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>{loading ? 'Menyiapkan Portal & 622 Siswa...' : 'Buat Akun Admin & Masuk'}</span>
+                </button>
+              </form>
+            )}
 
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-center">
               <button
-                type="submit"
+                type="button"
                 disabled={loading}
-                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0D6EFD] hover:bg-blue-700 text-white font-semibold text-sm disabled:opacity-60 transition-colors"
+                onClick={() => {
+                  setError(null);
+                  setMode((m) => (m === 'login' ? 'first-admin' : 'login'));
+                }}
+                className="text-xs font-semibold text-blue-600 dark:text-sky-400 hover:underline"
               >
-                {loading ? 'Memeriksa Akun...' : 'Masuk ke Ruang Kerja'}
+                {mode === 'login'
+                  ? 'Baru pertama kali deploy? Aktivasi Akun Admin Pertama'
+                  : 'Sudah punya akun? Kembali ke form masuk'}
               </button>
-            </form>
 
-            <p className="mt-5 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              <div>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleGoogleLogin()}
+                  className="text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 underline"
+                >
+                  Admin sudah aktif via Google? Masuk dengan Google
+                </button>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed text-center">
               Demi keamanan data siswa, sesi akan keluar otomatis bila tidak ada aktivitas selama 15 menit.
             </p>
           </div>
         </section>
       </main>
-
-      {showReset && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <KeyRound className="w-5 h-5 text-blue-600" />
-                <h3 className="font-display font-bold text-lg">Reset Kata Sandi</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowReset(false)}
-                className="text-sm text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 px-2 py-1"
-              >
-                Tutup
-              </button>
-            </div>
-
-            {resetErr && (
-              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
-                {resetErr}
-              </div>
-            )}
-            {resetMsg && (
-              <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-300">
-                {resetMsg}
-                {previewCode && (
-                  <div className="mt-1 font-mono font-semibold">Kode Reset Anda: {previewCode}</div>
-                )}
-              </div>
-            )}
-
-            {resetStep === 'request' ? (
-              <form onSubmit={handleRequestReset} className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium mb-1">Username Terdaftar</label>
-                  <input
-                    type="text"
-                    required
-                    value={resetUsername}
-                    onChange={(e) => setResetUsername(e.target.value)}
-                    placeholder="Masukkan username"
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={resetBusy}
-                  className="w-full min-h-[42px] rounded-xl bg-[#0D6EFD] text-white text-sm font-semibold"
-                >
-                  {resetBusy ? 'Memproses...' : 'Kirim Kode Reset'}
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleConfirmReset} className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium mb-1">Kode Reset (6 Digit)</label>
-                  <input
-                    type="text"
-                    required
-                    value={resetCode}
-                    onChange={(e) => setResetCode(e.target.value)}
-                    placeholder="Masukkan 6 digit kode"
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium mb-1">Kata Sandi Baru (Min. 8 Karakter)</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={8}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Minimal 8 karakter"
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={resetBusy}
-                  className="w-full min-h-[42px] rounded-xl bg-[#0D6EFD] text-white text-sm font-semibold"
-                >
-                  {resetBusy ? 'Menyimpan...' : 'Simpan Kata Sandi Baru'}
-                </button>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 };

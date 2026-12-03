@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Check, Copy, Database, Download, ShieldAlert, ShieldCheck, Terminal, X } from 'lucide-react';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { Database, ShieldAlert, ShieldCheck, Terminal, X } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
+import { auth, db } from '../lib/firebase.ts';
 import type { User } from '../types.ts';
 
 interface GuideModalProps {
@@ -10,49 +12,56 @@ interface GuideModalProps {
 }
 
 export const GuideModal: React.FC<GuideModalProps> = ({ open, onClose, user }) => {
-  const [tab, setTab] = useState<'panduan' | 'isolasi' | 'supabase' | 'deploy'>('panduan');
-  const [sqlText, setSqlText] = useState<string>('');
-  const [copied, setCopied] = useState(false);
+  const [tab, setTab] = useState<'panduan' | 'isolasi' | 'firebase' | 'deploy'>('panduan');
   const [testResults, setTestResults] = useState<Array<{ label: string; status: string; detail: string; passed: boolean }>>([]);
   const [testing, setTesting] = useState(false);
 
   if (!open) return null;
 
-  const loadSql = async () => {
-    if (sqlText) return;
-    try {
-      const res = await apiFetch<{ sql: string }>('/guide/supabase-sql');
-      setSqlText(res.sql);
-    } catch {
-      setSqlText('-- Gagal memuat skrip SQL.');
-    }
-  };
-
   const runIsolationCheck = async () => {
     setTesting(true);
     const checks: Array<{ label: string; status: string; detail: string; passed: boolean }> = [];
 
-    // 1. Try reading class IDs 1..6 and verify server blocks unauthorized class
-    const targetCrossClassId = user.subject_code === 'BIO' ? 4 : 1;
     if (user.role === 'guru') {
+      // 1. Try unscoped list of all students directly from Firestore
       try {
-        await apiFetch(`/students?class_id=${targetCrossClassId}`);
+        await getDocs(query(collection(db, 'students'), limit(1)));
         checks.push({
-          label: 'Uji Akses Kelas Guru Lain',
+          label: 'Uji Pembacaan Seluruh Siswa Tanpa Filter Kelas Guru',
           status: 'Gagal Terisolasi',
-          detail: 'Server mengizinkan pembacaan siswa kelas guru lain.',
+          detail: 'Firestore mengizinkan pembacaan siswa di luar kelas guru.',
           passed: false,
         });
       } catch (err) {
         checks.push({
-          label: 'Uji Akses Kelas Guru Lain',
-          status: 'Ditolak Server (403 Forbidden)',
-          detail: err instanceof Error ? err.message : 'Akses ditolak.',
+          label: 'Uji Pembacaan Seluruh Siswa Tanpa Filter Kelas Guru',
+          status: 'Ditolak Firestore Rules (permission-denied)',
+          detail: err instanceof Error ? err.message : 'Missing or insufficient permissions.',
           passed: true,
         });
       }
 
-      // 2. Try accessing /api/admin/overview as Guru
+      // 2. Try reading other teachers' profiles directly from Firestore
+      try {
+        await getDocs(
+          query(collection(db, 'teacherProfiles'), where('authUid', '!=', auth.currentUser?.uid || ''), limit(1))
+        );
+        checks.push({
+          label: 'Uji Akses Profil Guru Lain di Firestore',
+          status: 'Gagal Terisolasi',
+          detail: 'Guru berhasil membaca data profil guru lain.',
+          passed: false,
+        });
+      } catch (err) {
+        checks.push({
+          label: 'Uji Akses Profil Guru Lain di Firestore',
+          status: 'Ditolak Firestore Rules (permission-denied)',
+          detail: err instanceof Error ? err.message : 'Missing or insufficient permissions.',
+          passed: true,
+        });
+      }
+
+      // 3. Try accessing Admin overview
       try {
         await apiFetch('/admin/overview');
         checks.push({
@@ -64,26 +73,26 @@ export const GuideModal: React.FC<GuideModalProps> = ({ open, onClose, user }) =
       } catch (err) {
         checks.push({
           label: 'Uji Akses Panel Admin oleh Guru',
-          status: 'Ditolak Server (403 Forbidden)',
-          detail: err instanceof Error ? err.message : 'Akses ditolak.',
+          status: 'Ditolak Sistem (403 Forbidden)',
+          detail: err instanceof Error ? err.message : 'Akses khusus Admin Sekolah.',
           passed: true,
         });
       }
 
-      // 3. If non-lab subject, verify /api/lab/overview is blocked
+      // 4. Lab access check
       if (!user.has_lab) {
         try {
           await apiFetch('/lab/overview');
           checks.push({
-            label: 'Uji Akses API Praktikum oleh Mapel Non-Lab',
+            label: 'Uji Akses Menu Praktikum oleh Mapel Non-Lab',
             status: 'Gagal Terisolasi',
-            detail: 'Mapel non-praktikum berhasil membuka API Lab.',
+            detail: 'Mapel non-praktikum berhasil membuka data Lab.',
             passed: false,
           });
         } catch (err) {
           checks.push({
-            label: 'Uji Akses API Praktikum oleh Mapel Non-Lab',
-            status: 'Ditolak Server (403 Forbidden)',
+            label: 'Uji Akses Menu Praktikum oleh Mapel Non-Lab',
+            status: 'Ditolak Sistem (403 Forbidden)',
             detail: err instanceof Error ? err.message : 'Akses ditolak.',
             passed: true,
           });
@@ -98,33 +107,15 @@ export const GuideModal: React.FC<GuideModalProps> = ({ open, onClose, user }) =
       }
     } else {
       checks.push({
-        label: 'Peran Admin Sekolah',
-        status: 'Terverifikasi',
-        detail: 'Akun Admin mengelola master data guru, mapel, kelas, siswa, dan tahun ajaran.',
+        label: 'Peran Admin Sekolah Terverifikasi',
+        status: 'Terverifikasi Firebase Auth',
+        detail: 'Akun Admin mengelola master data guru, mapel, kelas, 622 data siswa, dan tahun ajaran langsung di Cloud Firestore.',
         passed: true,
       });
     }
 
     setTestResults(checks);
     setTesting(false);
-  };
-
-  const handleCopySql = async () => {
-    await navigator.clipboard.writeText(sqlText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleDownloadSql = () => {
-    const blob = new Blob([sqlText], { type: 'text/sql;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'schema_supabase_rls.sql';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
   };
 
   return (
@@ -134,10 +125,10 @@ export const GuideModal: React.FC<GuideModalProps> = ({ open, onClose, user }) =
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
           <div>
             <h2 className="font-display font-bold text-lg text-slate-900 dark:text-slate-100">
-              Panduan Pemula, Uji Isolasi & Skrip Supabase RLS
+              Panduan Pengguna, Uji Isolasi & Keamanan Firebase
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Dokumentasi lengkap penggunaan, keamanan per guru, dan publikasi online
+              Dokumentasi lengkap penggunaan, isolasi data antar guru di Firestore, dan publikasi Vercel
             </p>
           </div>
           <button
@@ -154,17 +145,14 @@ export const GuideModal: React.FC<GuideModalProps> = ({ open, onClose, user }) =
         <div className="px-5 pt-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-2">
           {[
             { id: 'panduan', label: '1. Panduan Guru & Admin' },
-            { id: 'isolasi', label: '2. Uji Isolasi Data' },
-            { id: 'supabase', label: '3. Skrip SQL & RLS Supabase' },
-            { id: 'deploy', label: '4. Instalasi & Publikasi' },
+            { id: 'isolasi', label: '2. Uji Isolasi Firestore' },
+            { id: 'firebase', label: '3. Arsitektur Keamanan Firebase' },
+            { id: 'deploy', label: '4. Publikasi Vercel + Firebase' },
           ].map((t) => (
             <button
               key={t.id}
               type="button"
-              onClick={() => {
-                setTab(t.id as typeof tab);
-                if (t.id === 'supabase') void loadSql();
-              }}
+              onClick={() => setTab(t.id as typeof tab)}
               className={`px-3.5 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors whitespace-nowrap ${
                 tab === t.id
                   ? 'border-[var(--accent)] text-[var(--accent)]'
@@ -187,10 +175,10 @@ export const GuideModal: React.FC<GuideModalProps> = ({ open, onClose, user }) =
                 <ol className="list-decimal list-inside space-y-1.5 text-sm">
                   <li><strong>Dashboard:</strong> Cek jadwal mengajar hari ini, tugas yang mendekati tenggat, dan grafik kehadiran/nilai kelas Anda.</li>
                   <li><strong>Perencanaan:</strong> Susun Kalender Pendidikan, Minggu Efektif, CP/TP/ATP, Prota, Promes, Modul Ajar (tersimpan otomatis saat mengetik), dan KKTP.</li>
-                  <li><strong>Pelaksanaan:</strong> Gunakan <em>Presensi Sekali Klik</em> untuk menandai seluruh siswa hadir dalam hitungan detik, lalu catat Jurnal Mengajar, Sikap Siswa, dan unggah LKPD.</li>
-                  <li><strong>Penilaian:</strong> Masukkan skor Formatif & Sumatif; nilai akhir, predikat, status Tuntas/Remedial/Pengayaan, dan deskripsi rapor terhitung otomatis.</li>
-                  <li><strong>Praktikum (Khusus Mapel Lab seperti Biologi):</strong> Kelola jadwal lab, petunjuk praktikum, stok alat/bahan, kerusakan alat, dan tata tertib.</li>
-                  <li><strong>Ekspor Laporan:</strong> Setiap tabel penting memiliki tombol ekspor langsung ke Excel (.xlsx), Word (.docx), dan PDF (.pdf).</li>
+                  <li><strong>Pelaksanaan:</strong> Gunakan <em>Presensi Sekali Klik</em> untuk menandai seluruh siswa hadir dalam hitungan detik, lalu catat Jurnal Mengajar (termasuk foto kelas terkompresi), Sikap Siswa, dan unggah LKPD.</li>
+                  <li><strong>Penilaian:</strong> Masukkan skor T1, T2, T3, UH, dan UTS; atur KKM per kelas/semua kelas; nilai akhir, predikat, status Tuntas/Remedial/Pengayaan, dan deskripsi rapor terhitung otomatis.</li>
+                  <li><strong>Praktikum (Khusus Mapel Lab seperti Biologi & Kimia):</strong> Kelola jadwal lab, petunjuk praktikum, stok alat/bahan, kerusakan alat, dan tata tertib.</li>
+                  <li><strong>Ekspor Laporan:</strong> Setiap tabel penting memiliki tombol ekspor langsung ke Excel (.xlsx), Word (.docx), PDF (.pdf), dan Cetak.</li>
                 </ol>
               </div>
               <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
@@ -199,7 +187,8 @@ export const GuideModal: React.FC<GuideModalProps> = ({ open, onClose, user }) =
                 </h3>
                 <p>
                   Admin mengatur Tahun Ajaran aktif, membuat Mata Pelajaran (termasuk warna aksen dan opsi laboratorium),
-                  menambahkan Kelas, menugaskan kelas ke masing-masing guru, mereset kata sandi guru, serta mengimpor daftar siswa massal dari Excel.
+                  menambahkan atau mengimpor 622+ data Siswa dari Excel/CSV, membuat akun <strong>Username &amp; Kata Sandi Guru</strong>,
+                  serta menugaskan kelas ke masing-masing guru.
                 </p>
               </div>
             </div>
@@ -210,10 +199,10 @@ export const GuideModal: React.FC<GuideModalProps> = ({ open, onClose, user }) =
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
                 <div>
                   <h3 className="font-display font-semibold text-slate-900 dark:text-slate-100">
-                    Verifikasi Isolasi Server Langsung
+                    Verifikasi Isolasi Cloud Firestore Rules Langsung
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Menjalankan permintaan API nyata dari akun Anda ({user.name}) untuk memastikan batas akses ditegakkan di server.
+                    Menjalankan query Firestore nyata dari akun Anda ({user.name}) untuk memastikan batas akses ditegakkan langsung oleh server Firebase.
                   </p>
                 </div>
                 <button
@@ -251,35 +240,38 @@ export const GuideModal: React.FC<GuideModalProps> = ({ open, onClose, user }) =
             </div>
           )}
 
-          {tab === 'supabase' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <Database className="w-4 h-4" />
-                  <span>Skrip PostgreSQL + Kebijakan Row Level Security (RLS) siap tempel ke Supabase SQL Editor</span>
+          {tab === 'firebase' && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-2 text-xs font-semibold text-blue-700 dark:text-sky-400">
+                <Database className="w-4 h-4" />
+                <span>Perlindungan Data Berbasis Cloud Firestore Security Rules</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs sm:text-sm">
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <p className="font-semibold text-slate-900 dark:text-slate-100">1. Autentikasi Firebase Terverifikasi UID</p>
+                  <p className="text-slate-600 dark:text-slate-300">
+                    Seluruh permintaan baca/tulis Firestore memverifikasi <code>request.auth.uid</code> terhadap ikatan peran resmi (<code>admins</code> / <code>userBindings</code>) yang dibuat oleh Admin Sekolah.
+                  </p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleCopySql()}
-                    className="min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium flex items-center gap-1.5"
-                  >
-                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copied ? 'Tersalin' : 'Salin SQL'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadSql}
-                    className="min-h-[34px] px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-emerald-600 text-white text-xs font-medium flex items-center gap-1.5"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Unduh .sql</span>
-                  </button>
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <p className="font-semibold text-slate-900 dark:text-slate-100">2. Isolasi Dokumen Per Guru (<code>ownerUid</code>)</p>
+                  <p className="text-slate-600 dark:text-slate-300">
+                    Jurnal mengajar, presensi, nilai siswa, perencanaan, soal, inventaris lab, dan dokumen guru dikunci ketat pada <code>ownerUid == request.auth.uid</code>.
+                  </p>
+                </div>
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <p className="font-semibold text-slate-900 dark:text-slate-100">3. Pembatasan Kelas & Siswa</p>
+                  <p className="text-slate-600 dark:text-slate-300">
+                    Guru hanya dapat membaca daftar kelas dan siswa di mana UID akunnya tercantum dalam daftar pengampu kelas (<code>teacherUids</code>) oleh Admin Sekolah.
+                  </p>
+                </div>
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <p className="font-semibold text-slate-900 dark:text-slate-100">4. Validasi Skema & Sinkron Real-Time</p>
+                  <p className="text-slate-600 dark:text-slate-300">
+                    Setiap perubahan data tersinkron seketika antar perangkat melalui listener Firestore <code>onSnapshot</code> dengan validasi field ketat di server Firebase.
+                  </p>
                 </div>
               </div>
-              <pre className="p-4 rounded-xl bg-slate-950 text-slate-100 text-xs font-mono overflow-x-auto max-h-96 leading-relaxed">
-                {sqlText || 'Memuat skrip SQL...'}
-              </pre>
             </div>
           )}
 
@@ -288,22 +280,13 @@ export const GuideModal: React.FC<GuideModalProps> = ({ open, onClose, user }) =
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
                 <div className="flex items-center gap-2 font-display font-semibold text-slate-900 dark:text-slate-100">
                   <Terminal className="w-4 h-4" />
-                  <span>Langkah 1: Instalasi Lokal (Laptop Sekolah / Komputer Guru)</span>
+                  <span>Langkah Publikasi Gratis di Vercel + Firebase (Zero 404)</span>
                 </div>
-                <ol className="list-decimal list-inside space-y-1 text-xs sm:text-sm">
-                  <li>Pasang <strong>Node.js versi 22 LTS</strong> dari situs resmi nodejs.org.</li>
-                  <li>Buka terminal di folder proyek, lalu jalankan <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">npm install</code>.</li>
-                  <li>Jalankan aplikasi dengan <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">npm run dev</code> dan buka <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">http://localhost:3000</code>.</li>
-                  <li>Database SQLite otomatis terbuat di folder <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">data/administrasi_guru.db</code> beserta data contoh.</li>
-                </ol>
-              </div>
-              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                <h3 className="font-display font-semibold text-slate-900 dark:text-slate-100">
-                  Langkah 2: Publikasi Online (Cloud Run / Railway / Vercel + Supabase)
-                </h3>
-                <ol className="list-decimal list-inside space-y-1 text-xs sm:text-sm">
-                  <li><strong>Opsi Tercepat (Full-Stack Node):</strong> Unggah repositori ke GitHub, hubungkan ke Railway / Render / Google Cloud Run, atur perintah build <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">npm run build</code> dan start <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">npm start</code>, serta tambahkan secret <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">ADMIN_PASSCODE</code>.</li>
-                  <li><strong>Opsi Supabase Cloud:</strong> Buat proyek gratis di supabase.com, buka <em>SQL Editor</em>, tempelkan skrip dari tab <em>3. Skrip SQL &amp; RLS Supabase</em>, buat bucket Storage bernama <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">dokumen-guru</code> (Private), dan hubungkan URL + Anon Key proyek Anda.</li>
+                <ol className="list-decimal list-inside space-y-1.5 text-xs sm:text-sm">
+                  <li>Push kode proyek ke GitHub, lalu hubungkan ke proyek baru di <strong>vercel.com</strong> (Framework Preset: <strong>Vite</strong>, Build Command: <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">npm run build</code>, Output Directory: <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">dist</code>).</li>
+                  <li>File <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">vercel.json</code> sudah otomatis disertakan agar semua rute SPA tidak mengalami 404 Not Found.</li>
+                  <li><strong>Wajib di Firebase Console:</strong> Buka <strong>Authentication → Sign-in method</strong> lalu aktifkan penyedia <strong>Email/Password</strong> agar login Username &amp; Kata Sandi berfungsi.</li>
+                  <li>Tambahkan domain Vercel Anda (misal <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">nama-app.vercel.app</code>) di <strong>Authentication → Settings → Authorized domains</strong>, lalu masuk sebagai Admin dan buat akun guru beserta username &amp; kata sandi awalnya pada menu <strong>Data Guru</strong>.</li>
                 </ol>
               </div>
             </div>
