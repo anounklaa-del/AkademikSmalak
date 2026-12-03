@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, KeyRound, Lock, Moon, ShieldCheck, Sun, User as UserIcon, UserPlus } from 'lucide-react';
+import { Eye, EyeOff, FileDown, KeyRound, Lock, Moon, ShieldCheck, Sun, User as UserIcon, UserPlus } from 'lucide-react';
 import { setAuthToken } from '../lib/api.ts';
 import {
   setupFirstAdminAccount,
@@ -112,15 +112,26 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <span className="text-[11px] text-sky-100/85 block">SMA Negeri 1 Alalak</span>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onToggleDark}
-            className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition-colors flex items-center gap-2 whitespace-nowrap"
-            aria-label="Ubah mode tampilan"
-          >
-            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            <span>{darkMode ? 'Mode Terang' : 'Mode Gelap'}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <a
+              href="/Panduan_Penggunaan_Administrasi_Guru_SMAN1Alalak.pdf"
+              download="Panduan_Penggunaan_Administrasi_Guru_SMAN1Alalak.pdf"
+              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition-colors flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <FileDown className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Panduan (PDF)</span>
+              <span className="sm:hidden">Panduan</span>
+            </a>
+            <button
+              type="button"
+              onClick={onToggleDark}
+              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition-colors flex items-center gap-2 whitespace-nowrap"
+              aria-label="Ubah mode tampilan"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              <span>{darkMode ? 'Mode Terang' : 'Mode Gelap'}</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -334,6 +345,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 >
                   Admin sudah aktif via Google? Masuk dengan Google
                 </button>
+              </div>
+
+              <div className="pt-1">
+                <a
+                  href="/Panduan_Penggunaan_Administrasi_Guru_SMAN1Alalak.pdf"
+                  download="Panduan_Penggunaan_Administrasi_Guru_SMAN1Alalak.pdf"
+                  className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors inline-flex items-center justify-center gap-2"
+                >
+                  <FileDown className="w-4 h-4 text-blue-600 dark:text-sky-400 shrink-0" />
+                  <span>Unduh Panduan Penggunaan Aplikasi (PDF)</span>
+                </a>
               </div>
             </div>
 
