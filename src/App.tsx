@@ -254,7 +254,7 @@ export default function App() {
     apiFetch<DashboardData>('/dashboard')
       .then((res) => setPendingTasks(res.pendingTasks || []))
       .catch(() => setPendingTasks([]));
-  }, [user, activeTab]);
+  }, [user?.id, user?.role]);
 
   const navItems = useMemo(() => {
     if (!user) return [];

@@ -63,7 +63,6 @@ export function connectRealtime(_token: string, onRevoked: (reason: string) => v
       unsubs.push(subscribeGuarded(collection(db, 'academicYears'), 'academicYears', adminDomains));
       unsubs.push(subscribeGuarded(collection(db, 'subjects'), 'subjects', adminDomains));
       unsubs.push(subscribeGuarded(collection(db, 'classes'), 'classes', adminDomains));
-      unsubs.push(subscribeGuarded(collection(db, 'students'), 'students', adminDomains));
     } else {
       unsubs.push(
         subscribeGuarded(
@@ -90,13 +89,6 @@ export function connectRealtime(_token: string, onRevoked: (reason: string) => v
         subscribeGuarded(
           query(collection(db, 'classes'), where('adminUids', 'array-contains', uid)),
           'classes',
-          adminDomains
-        )
-      );
-      unsubs.push(
-        subscribeGuarded(
-          query(collection(db, 'students'), where('adminUids', 'array-contains', uid)),
-          'students',
           adminDomains
         )
       );
@@ -136,20 +128,15 @@ export function connectRealtime(_token: string, onRevoked: (reason: string) => v
     )
   );
 
-  // Scoped school reference listeners (prefer UID lists; verified email only when emailVerified is true)
+  // Watch lightweight school-wide settings (academicYears & assigned classes only).
+  // Private teacher-owned collections are refreshed on mount and via api.ts notifyRealtimeDomains
+  // to keep daily Firestore reads well below the Spark 50k/day quota.
   const useVerifiedEmailFallback = fbUser.emailVerified === true && ctx.classes.length > 0;
   unsubs.push(
     subscribeGuarded(
       query(collection(db, 'academicYears'), where('memberUids', 'array-contains', uid)),
       'academicYears',
       ['auth', 'dashboard', 'planning', 'grading']
-    )
-  );
-  unsubs.push(
-    subscribeGuarded(
-      query(collection(db, 'subjects'), where('memberUids', 'array-contains', uid)),
-      'subjects',
-      ['auth', 'dashboard']
     )
   );
   unsubs.push(
@@ -162,44 +149,6 @@ export function connectRealtime(_token: string, onRevoked: (reason: string) => v
       ['auth', 'dashboard', 'teaching', 'grading']
     )
   );
-  unsubs.push(
-    subscribeGuarded(
-      query(
-        collection(db, 'students'),
-        useVerifiedEmailFallback ? where('teacherEmails', 'array-contains', email) : where('teacherUids', 'array-contains', uid)
-      ),
-      'students',
-      ['dashboard', 'teaching', 'grading']
-    )
-  );
-
-  // Private teacher-owned listeners
-  const ownerFilter = where('ownerUid', '==', uid);
-  unsubs.push(subscribeGuarded(query(collection(db, 'academicCalendars'), ownerFilter), 'academicCalendars', ['planning', 'dashboard']));
-  unsubs.push(subscribeGuarded(query(collection(db, 'effectiveWeeks'), ownerFilter), 'effectiveWeeks', ['planning', 'dashboard']));
-  unsubs.push(subscribeGuarded(query(collection(db, 'curriculumDocs'), ownerFilter), 'curriculumDocs', ['planning', 'dashboard']));
-
-  unsubs.push(subscribeGuarded(query(collection(db, 'teachingSchedules'), ownerFilter), 'teachingSchedules', ['teaching', 'dashboard']));
-  unsubs.push(subscribeGuarded(query(collection(db, 'teachingJournals'), ownerFilter), 'teachingJournals', ['teaching', 'dashboard']));
-  unsubs.push(subscribeGuarded(query(collection(db, 'attendances'), ownerFilter), 'attendances', ['teaching', 'dashboard']));
-  unsubs.push(subscribeGuarded(query(collection(db, 'attitudeNotes'), ownerFilter), 'attitudeNotes', ['teaching', 'dashboard']));
-  unsubs.push(subscribeGuarded(query(collection(db, 'learningMaterials'), ownerFilter), 'learningMaterials', ['teaching', 'dashboard']));
-
-  unsubs.push(subscribeGuarded(query(collection(db, 'questionBank'), ownerFilter), 'questionBank', ['grading', 'dashboard']));
-  unsubs.push(subscribeGuarded(query(collection(db, 'examBlueprints'), ownerFilter), 'examBlueprints', ['grading', 'dashboard']));
-  unsubs.push(subscribeGuarded(query(collection(db, 'rubrics'), ownerFilter), 'rubrics', ['grading', 'dashboard']));
-  unsubs.push(subscribeGuarded(query(collection(db, 'grades'), ownerFilter), 'grades', ['grading', 'dashboard']));
-  unsubs.push(subscribeGuarded(query(collection(db, 'gradingKkmSettings'), ownerFilter), 'gradingKkmSettings', ['grading', 'dashboard']));
-
-  if (ctx.user.has_lab) {
-    unsubs.push(subscribeGuarded(query(collection(db, 'labSchedules'), ownerFilter), 'labSchedules', ['lab', 'dashboard']));
-    unsubs.push(subscribeGuarded(query(collection(db, 'labGuides'), ownerFilter), 'labGuides', ['lab', 'dashboard']));
-    unsubs.push(subscribeGuarded(query(collection(db, 'labInventory'), ownerFilter), 'labInventory', ['lab', 'dashboard']));
-    unsubs.push(subscribeGuarded(query(collection(db, 'labDamageLogs'), ownerFilter), 'labDamageLogs', ['lab', 'dashboard']));
-    unsubs.push(subscribeGuarded(query(collection(db, 'labRules'), ownerFilter), 'labRules', ['lab', 'dashboard']));
-  }
-
-  unsubs.push(subscribeGuarded(query(collection(db, 'teacherDocuments'), ownerFilter), 'teacherDocuments', ['documents', 'dashboard']));
 
   activeUnsubs = unsubs;
 }

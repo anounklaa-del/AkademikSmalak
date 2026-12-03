@@ -2705,7 +2705,7 @@ export async function firebaseApiFetch<T = unknown>(
       getTeacherOwnedDocs('grades', ctx.uid),
     ]);
     const studentById = new Map(students.map((s) => [s.id, s]));
-    const existingIds = new Set(existingGradesSnap.docs.map((d) => d.id));
+    const existingById = new Map(existingGradesSnap.docs.map((d) => [d.id, d.data()]));
 
     const clampScore = (v: unknown) => Math.max(0, Math.min(100, Math.round(asNum(v, 0) * 10) / 10));
 
@@ -2724,9 +2724,25 @@ export async function firebaseApiFetch<T = unknown>(
 
       const calc = computeGradeMetrics(f1, f2, f3, slm, sas, kktp, st.name, subjectName);
       const customDesc = asCleanStr(item.report_description, 1000);
+      const finalDesc = customDesc || calc.reportDescription;
       const remNote = asCleanStr(item.remedial_note, 500);
       const docId = safeIdPart(`grd_${ctx.uid}_${studentId}_${yearId}`);
-      const isUpdate = existingIds.has(docId);
+      const prev = existingById.get(docId);
+      const isUpdate = Boolean(prev);
+
+      if (
+        prev &&
+        Number(prev.f1 || 0) === f1 &&
+        Number(prev.f2 || 0) === f2 &&
+        Number(prev.f3 || 0) === f3 &&
+        Number(prev.slm || 0) === slm &&
+        Number(prev.sas || 0) === sas &&
+        Number(prev.kktp || 75) === kktp &&
+        String(prev.reportDescription || '') === finalDesc &&
+        String(prev.remedialNote || '') === remNote
+      ) {
+        continue;
+      }
 
       ops.push({
         docId,
@@ -2742,7 +2758,7 @@ export async function firebaseApiFetch<T = unknown>(
               finalScore: calc.finalScore,
               predicate: calc.predicate,
               status: calc.status,
-              reportDescription: customDesc || calc.reportDescription,
+              reportDescription: finalDesc,
               remedialNote: remNote,
               updatedAt: serverTimestamp(),
             }
@@ -2760,7 +2776,7 @@ export async function firebaseApiFetch<T = unknown>(
               finalScore: calc.finalScore,
               predicate: calc.predicate,
               status: calc.status,
-              reportDescription: customDesc || calc.reportDescription,
+              reportDescription: finalDesc,
               remedialNote: remNote,
               updatedAt: serverTimestamp(),
             },
@@ -2782,7 +2798,7 @@ export async function firebaseApiFetch<T = unknown>(
       }
     }
 
-    return { ok: true } as T;
+    return { ok: true, saved: ops.length } as T;
   }
 
   if (pathname === '/grading/kkm' && method === 'POST') {

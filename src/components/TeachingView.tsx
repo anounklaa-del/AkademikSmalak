@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   Camera,
+  Check,
   CheckCheck,
   Download,
   ExternalLink,
   Paperclip,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   Upload,
@@ -139,6 +141,9 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
   const [confirmDeleteAttKey, setConfirmDeleteAttKey] = useState<string | null>(null);
   const [confirmDeleteStudentId, setConfirmDeleteStudentId] = useState<number | null>(null);
   const attEditorRef = React.useRef<HTMLDivElement | null>(null);
+  const loadedAttMapRef = React.useRef<Map<number, { status: AttendanceRow['status']; note: string; is_recorded: number }>>(
+    new Map()
+  );
 
   // Schedule form
   const [schClassId, setSchClassId] = useState<number>(classes[0]?.id || 0);
@@ -162,6 +167,13 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
   const [jAutoSave, setJAutoSave] = useState<string | null>(null);
   const [jPhoto, setJPhoto] = useState<{ id: number; name: string; previewUrl: string } | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState<'environment' | 'user'>('environment');
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [capturedShot, setCapturedShot] = useState<{ dataUrl: string; blob: Blob } | null>(null);
+  const cameraVideoRef = React.useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = React.useRef<MediaStream | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<{
     url: string;
     title: string;
@@ -250,6 +262,9 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
       const res = await apiFetch<{ rows: AttendanceRow[] }>(
         `/teaching/attendance?class_id=${selectedClassId}&date=${attDate}`
       );
+      loadedAttMapRef.current = new Map(
+        res.rows.map((r) => [r.student_id, { status: r.status, note: r.note, is_recorded: r.is_recorded }])
+      );
       setAttRows(res.rows);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat presensi.');
@@ -277,6 +292,138 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
     void loadAttendanceRows();
   });
 
+  const stopCameraStream = () => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+      cameraStreamRef.current = null;
+    }
+    if (cameraVideoRef.current) {
+      cameraVideoRef.current.srcObject = null;
+    }
+    setCameraReady(false);
+  };
+
+  useEffect(() => {
+    if (!cameraOpen || capturedShot) {
+      stopCameraStream();
+      return;
+    }
+
+    let cancelled = false;
+    setCameraError(null);
+    setCameraReady(false);
+
+    const startStream = async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setCameraError('Browser tidak mendukung akses kamera langsung. Gunakan tombol Kamera Perangkat atau Unggah Berkas.');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: cameraFacing },
+            width: { ideal: 1280 },
+            height: { ideal: 800 },
+          },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        cameraStreamRef.current = stream;
+        if (cameraVideoRef.current) {
+          cameraVideoRef.current.srcObject = stream;
+          await cameraVideoRef.current.play().catch(() => {});
+        }
+        setCameraReady(true);
+      } catch (err) {
+        if (!cancelled) {
+          const msg =
+            err instanceof Error && err.name === 'NotAllowedError'
+              ? 'Izin kamera ditolak oleh browser. Izinkan akses kamera di bilah alamat browser atau gunakan tombol Kamera Perangkat di bawah.'
+              : 'Kamera tidak tersedia atau sedang dipakai aplikasi lain.';
+          setCameraError(msg);
+        }
+      }
+    };
+
+    void startStream();
+
+    return () => {
+      cancelled = true;
+      stopCameraStream();
+    };
+  }, [cameraOpen, cameraFacing, capturedShot]);
+
+  const handleCaptureCameraFrame = () => {
+    const video = cameraVideoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    if (cameraFacing === 'user') {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    canvas.toBlob(
+      (blob) => {
+        if (blob) {
+          setCapturedShot({ dataUrl, blob });
+        }
+      },
+      'image/jpeg',
+      0.9
+    );
+  };
+
+  const handleUploadSelectedImageFile = async (f: File) => {
+    if (!f.type.startsWith('image/')) {
+      setError('Pilih berkas gambar (JPG, PNG, atau WebP).');
+      return;
+    }
+    if (f.size > 10 * 1024 * 1024) {
+      setError('Ukuran foto maksimal 10 MB.');
+      return;
+    }
+    setUploadingPhoto(true);
+    setError(null);
+    try {
+      const uploaded = await uploadFileToServer(f);
+      const previewUrl = URL.createObjectURL(f);
+      setJPhoto((prev) => {
+        if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+        return { id: uploaded.id, name: uploaded.original_name, previewUrl };
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengunggah foto.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleConfirmCapturedShot = async () => {
+    if (!capturedShot) return;
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const file = new File([capturedShot.blob], `dokumentasi_jurnal_${stamp}.jpg`, {
+      type: 'image/jpeg',
+    });
+    setCameraOpen(false);
+    setCapturedShot(null);
+    await handleUploadSelectedImageFile(file);
+  };
+
+  const closeCameraModal = () => {
+    stopCameraStream();
+    setCapturedShot(null);
+    setCameraError(null);
+    setCameraOpen(false);
+  };
+
   const markAllPresent = () => {
     setAttRows((prev) => prev.map((r) => ({ ...r, status: 'H' })));
   };
@@ -290,6 +437,17 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
   };
 
   const handleSaveAttendance = async () => {
+    const recordsToSave = attRows.filter((r) => {
+      const orig = loadedAttMapRef.current.get(r.student_id);
+      return !orig || orig.is_recorded === 0 || orig.status !== r.status || orig.note !== r.note;
+    });
+
+    if (recordsToSave.length === 0) {
+      setError(null);
+      setFeedback('Data presensi sudah tersimpan (tidak ada perubahan baru).');
+      return;
+    }
+
     setSavingAtt(true);
     setError(null);
     setFeedback(null);
@@ -300,21 +458,23 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
         body: JSON.stringify({
           class_id: selectedClassId,
           date: attDate,
-          records: attRows.map((r) => ({
+          records: recordsToSave.map((r) => ({
             student_id: r.student_id,
             status: r.status,
             note: r.note,
           })),
         }),
       });
+      loadedAttMapRef.current = new Map(
+        attRows.map((r) => [r.student_id, { status: r.status, note: r.note, is_recorded: 1 }])
+      );
       setConfirmDeleteAttKey(null);
       setConfirmDeleteStudentId(null);
       setFeedback(
         hadRecorded
-          ? `Perubahan presensi kelas ${selectedClassName} (${attDate}) berhasil disimpan.`
+          ? `Perubahan presensi (${recordsToSave.length} siswa) kelas ${selectedClassName} (${attDate}) berhasil disimpan.`
           : `Presensi kelas ${selectedClassName} (${attDate}) berhasil disimpan.`
       );
-      await Promise.all([loadOverview(), loadAttendanceRows()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan presensi.');
     } finally {
@@ -334,7 +494,6 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
       setConfirmDeleteAttKey(null);
       setConfirmDeleteStudentId(null);
       setFeedback(`Presensi kelas ${classNameLabel || selectedClassName} tanggal ${date} berhasil dihapus.`);
-      await Promise.all([loadOverview(), loadAttendanceRows()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghapus data presensi.');
     } finally {
@@ -354,7 +513,6 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
       );
       setConfirmDeleteStudentId(null);
       setFeedback(`Presensi ${studentName} pada tanggal ${attDate} berhasil dihapus.`);
-      await Promise.all([loadOverview(), loadAttendanceRows()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghapus presensi siswa.');
     } finally {
@@ -1257,7 +1415,7 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
                   <img
                     src={jPhoto.previewUrl}
                     alt="Pratinjau foto jurnal"
-                    className="w-16 h-16 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-800"
+                    className="w-24 h-16 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-800"
                   />
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
@@ -1280,44 +1438,38 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
                   </button>
                 </div>
               ) : (
-                <label className="min-h-[46px] px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-[var(--accent)] flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer transition-colors">
-                  <Camera className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                  <span className="truncate">
-                    {uploadingPhoto ? 'Mengunggah foto...' : 'Unggah foto kegiatan kelas (JPG, PNG, WebP)'}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
                     disabled={uploadingPhoto}
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      if (!f.type.startsWith('image/')) {
-                        setError('Pilih berkas gambar (JPG, PNG, atau WebP).');
-                        e.target.value = '';
-                        return;
-                      }
-                      if (f.size > 10 * 1024 * 1024) {
-                        setError('Ukuran foto maksimal 10 MB.');
-                        e.target.value = '';
-                        return;
-                      }
-                      setUploadingPhoto(true);
-                      setError(null);
-                      try {
-                        const uploaded = await uploadFileToServer(f);
-                        const previewUrl = URL.createObjectURL(f);
-                        setJPhoto({ id: uploaded.id, name: uploaded.original_name, previewUrl });
-                      } catch (err) {
-                        setError(err instanceof Error ? err.message : 'Gagal mengunggah foto.');
-                      } finally {
-                        setUploadingPhoto(false);
-                        e.target.value = '';
-                      }
+                    onClick={() => {
+                      setCapturedShot(null);
+                      setCameraError(null);
+                      setCameraOpen(true);
                     }}
-                  />
-                </label>
+                    className="min-h-[46px] px-3.5 py-2.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 hover:bg-sky-100/80 dark:hover:bg-sky-950/70 flex items-center justify-center gap-2 text-xs font-semibold text-sky-700 dark:text-sky-300 transition-colors disabled:opacity-60"
+                  >
+                    <Camera className="w-4 h-4 shrink-0" />
+                    <span>{uploadingPhoto ? 'Mengunggah...' : 'Ambil Foto Langsung'}</span>
+                  </button>
+                  <label className="min-h-[46px] px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-[var(--accent)] flex items-center justify-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer transition-colors">
+                    <Upload className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                    <span className="truncate">
+                      {uploadingPhoto ? 'Mengunggah...' : 'Unggah Berkas'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      disabled={uploadingPhoto}
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) await handleUploadSelectedImageFile(f);
+                      }}
+                    />
+                  </label>
+                </div>
               )}
             </div>
             <button
@@ -2069,6 +2221,143 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
                 </button>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {cameraOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={closeCameraModal}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-800"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Camera className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                <p className="font-display font-semibold text-sm truncate">Kamera Dokumentasi Jurnal</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {!capturedShot && !cameraError && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCameraFacing((prev) => (prev === 'environment' ? 'user' : 'environment'))
+                    }
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    title="Ganti kamera depan atau belakang"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>{cameraFacing === 'environment' ? 'Belakang' : 'Depan'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={closeCameraModal}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                  aria-label="Tutup kamera"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-slate-950 relative aspect-[16/10] w-full flex items-center justify-center overflow-hidden">
+              {capturedShot ? (
+                <img
+                  src={capturedShot.dataUrl}
+                  alt="Hasil foto kamera"
+                  className="w-full h-full object-cover"
+                />
+              ) : cameraError ? (
+                <div className="p-6 text-center space-y-3 max-w-md">
+                  <p className="text-xs text-rose-300 leading-relaxed">{cameraError}</p>
+                </div>
+              ) : (
+                <>
+                  <video
+                    ref={cameraVideoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className={`w-full h-full object-cover ${
+                      cameraFacing === 'user' ? '-scale-x-100' : ''
+                    }`}
+                  />
+                  {!cameraReady && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-slate-950/70 text-xs text-slate-300">
+                      Menghubungkan kamera...
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="px-4 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 bg-slate-50 dark:bg-slate-950/60">
+              {capturedShot ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setCapturedShot(null)}
+                    className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-white dark:hover:bg-slate-800"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Foto Ulang</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmCapturedShot()}
+                    className="min-h-[40px] px-5 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1.5 hover:opacity-95"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Gunakan Foto Ini</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <label className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 cursor-pointer flex items-center gap-1.5">
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Kamera Perangkat</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) {
+                          closeCameraModal();
+                          await handleUploadSelectedImageFile(f);
+                        }
+                      }}
+                    />
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={closeCameraModal}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-white dark:hover:bg-slate-800"
+                    >
+                      Batal
+                    </button>
+                    {!cameraError && (
+                      <button
+                        type="button"
+                        disabled={!cameraReady}
+                        onClick={handleCaptureCameraFrame}
+                        className="min-h-[40px] px-5 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1.5 hover:opacity-95 disabled:opacity-50"
+                      >
+                        <Camera className="w-4 h-4" />
+                        <span>Ambil Foto</span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
