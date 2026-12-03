@@ -1,0 +1,6 @@
+{
+  "name": "Administrasi Guru",
+  "description": "Aplikasi web manajemen administrasi guru sekolah: perencanaan pembelajaran, presensi sekali klik, jurnal mengajar, penilaian otomatis, praktikum, dan dokumen kinerja dengan isolasi data per guru.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

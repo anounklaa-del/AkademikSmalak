@@ -1,0 +1,1628 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Camera,
+  CheckCheck,
+  Download,
+  ExternalLink,
+  Paperclip,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+  X,
+  ZoomIn,
+} from 'lucide-react';
+import { apiFetch, downloadProtectedFile, fetchProtectedFileUrl, uploadFileToServer } from '../lib/api.ts';
+import { useRealtimeRefresh } from '../lib/realtime.ts';
+import { exportToExcel, exportToPDF, exportToWord, printDocument } from '../lib/exportUtils.ts';
+import type {
+  AttendanceRow,
+  AttitudeNote,
+  ClassItem,
+  LearningMaterial,
+  Student,
+  TeachingJournal,
+  TeachingSchedule,
+  User,
+} from '../types.ts';
+import { ExportButtons } from './ExportButtons.tsx';
+
+interface TeachingViewProps {
+  user: User;
+  classes: ClassItem[];
+  initialSubTab?: string;
+  initialClassId?: number;
+}
+
+type TeachingSubTab = 'jadwal' | 'presensi' | 'jurnal' | 'sikap' | 'lkpd';
+
+const DAYS = ['', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+const JournalPhotoThumb: React.FC<{
+  fileId: number;
+  fileName: string;
+  title: string;
+  onZoom: (url: string) => void;
+}> = ({ fileId, fileName, title, onZoom }) => {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = '';
+    fetchProtectedFileUrl(fileId)
+      .then((u) => {
+        if (active) {
+          objectUrl = u;
+          setUrl(u);
+        } else {
+          URL.revokeObjectURL(u);
+        }
+      })
+      .catch(() => {
+        if (active) setUrl(null);
+      });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [fileId]);
+
+  if (!url) {
+    return (
+      <div className="mt-2 h-24 w-36 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
+    );
+  }
+
+  return (
+    <div className="mt-2.5 flex items-end gap-3">
+      <button
+        type="button"
+        onClick={() => onZoom(url)}
+        className="group relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950"
+      >
+        <img
+          src={url}
+          alt={`Dokumentasi ${title}`}
+          className="h-24 w-36 object-cover transition-transform duration-200 group-hover:scale-105"
+        />
+        <span className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors flex items-center justify-center">
+          <ZoomIn className="w-5 h-5 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+        </span>
+      </button>
+      <div className="text-xs text-slate-500 space-y-1 min-w-0">
+        <p className="truncate max-w-[200px] font-medium text-slate-700 dark:text-slate-300">{fileName}</p>
+        <button
+          type="button"
+          onClick={() => void downloadProtectedFile(fileId, fileName)}
+          className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline font-medium"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>Unduh Foto</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export const TeachingView: React.FC<TeachingViewProps> = ({
+  user,
+  classes,
+  initialSubTab,
+  initialClassId,
+}) => {
+  const [subTab, setSubTab] = useState<TeachingSubTab>(
+    (initialSubTab as TeachingSubTab) || 'presensi'
+  );
+  const [schedules, setSchedules] = useState<TeachingSchedule[]>([]);
+  const [journals, setJournals] = useState<TeachingJournal[]>([]);
+  const [attitudes, setAttitudes] = useState<AttitudeNote[]>([]);
+  const [materials, setMaterials] = useState<LearningMaterial[]>([]);
+  const [recaps, setRecaps] = useState<
+    Array<{ date: string; class_id: number; class_name: string; hadir: number; izin: number; sakit: number; alpa: number }>
+  >([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  // Selected class & date for 1-click attendance
+  const [selectedClassId, setSelectedClassId] = useState<number>(
+    initialClassId || classes[0]?.id || 0
+  );
+  const [attDate, setAttDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [attRows, setAttRows] = useState<AttendanceRow[]>([]);
+  const [savingAtt, setSavingAtt] = useState(false);
+
+  // Schedule form
+  const [schClassId, setSchClassId] = useState<number>(classes[0]?.id || 0);
+  const [schDay, setSchDay] = useState(1);
+  const [schPeriod, setSchPeriod] = useState('Jam ke 1–2');
+  const [schStart, setSchStart] = useState('07:15');
+  const [schEnd, setSchEnd] = useState('08:45');
+  const [schRoom, setSchRoom] = useState('Ruang Kelas');
+
+  // Journal form + Auto-save draft
+  const journalDraftKey = `draft_journal_${user.id}`;
+  const [jClassId, setJClassId] = useState<number>(initialClassId || classes[0]?.id || 0);
+  const [jDate, setJDate] = useState(new Date().toISOString().slice(0, 10));
+  const [jPeriod, setJPeriod] = useState('Jam ke 1–2');
+  const [jTopic, setJTopic] = useState('');
+  const [jOutcome, setJOutcome] = useState('');
+  const [jMethod, setJMethod] = useState('Diskusi & Tanya Jawab');
+  const [jObstacles, setJObstacles] = useState('');
+  const [jFollowUp, setJFollowUp] = useState('');
+  const [jSearch, setJSearch] = useState('');
+  const [jAutoSave, setJAutoSave] = useState<string | null>(null);
+  const [jPhoto, setJPhoto] = useState<{ id: number; name: string; previewUrl: string } | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [lightboxPhoto, setLightboxPhoto] = useState<{
+    url: string;
+    title: string;
+    fileId: number;
+    fileName: string;
+  } | null>(null);
+
+  // Attitude form
+  const [attClassId, setAttClassId] = useState<number>(classes[0]?.id || 0);
+  const [classStudents, setClassStudents] = useState<Student[]>([]);
+  const [attStudentId, setAttStudentId] = useState<number>(0);
+  const [attDimension, setAttDimension] = useState('Bernalar Kritis');
+  const [attPolarity, setAttPolarity] = useState<'Positif' | 'Perlu Pembinaan'>('Positif');
+  const [attNote, setAttNote] = useState('');
+  const [attFollow, setAttFollow] = useState('');
+
+  // Material form
+  const [matClassId, setMatClassId] = useState<number>(classes[0]?.id || 0);
+  const [matTitle, setMatTitle] = useState('');
+  const [matType, setMatType] = useState<LearningMaterial['material_type']>('LKPD');
+  const [matTopic, setMatTopic] = useState('');
+  const [matDesc, setMatDesc] = useState('');
+  const [matUrl, setMatUrl] = useState('');
+  const [matFile, setMatFile] = useState<{ id: number; name: string } | null>(null);
+
+  const loadOverview = async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const res = await apiFetch<{
+        schedules: TeachingSchedule[];
+        journals: TeachingJournal[];
+        attitudes: AttitudeNote[];
+        materials: LearningMaterial[];
+        attendanceRecaps: typeof recaps;
+      }>('/teaching/overview');
+      setSchedules(res.schedules);
+      setJournals(res.journals);
+      setAttitudes(res.attitudes);
+      setMaterials(res.materials);
+      setRecaps(res.attendanceRecaps);
+      setError(null);
+    } catch (err) {
+      if (!silent) setError(err instanceof Error ? err.message : 'Gagal memuat data pelaksanaan.');
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadOverview(false);
+    const saved = localStorage.getItem(journalDraftKey);
+    if (saved) {
+      try {
+        const d = JSON.parse(saved);
+        if (d.topic) {
+          setJTopic(d.topic || '');
+          setJOutcome(d.outcome || '');
+          setJObstacles(d.obstacles || '');
+          setJFollowUp(d.followUp || '');
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }, [user.id]);
+
+  // Auto-save journal draft
+  useEffect(() => {
+    if (!jTopic && !jOutcome && !jObstacles) return;
+    const t = setTimeout(() => {
+      localStorage.setItem(
+        journalDraftKey,
+        JSON.stringify({ topic: jTopic, outcome: jOutcome, obstacles: jObstacles, followUp: jFollowUp })
+      );
+      const now = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+      setJAutoSave(`Tersimpan otomatis pukul ${now}`);
+    }, 600);
+    return () => clearTimeout(t);
+  }, [jTopic, jOutcome, jObstacles, jFollowUp, journalDraftKey]);
+
+  const loadAttendanceRows = async () => {
+    if (!selectedClassId || !attDate) return;
+    try {
+      const res = await apiFetch<{ rows: AttendanceRow[] }>(
+        `/teaching/attendance?class_id=${selectedClassId}&date=${attDate}`
+      );
+      setAttRows(res.rows);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat presensi.');
+    }
+  };
+
+  // Fetch attendance sheet when class or date changes
+  useEffect(() => {
+    void loadAttendanceRows();
+  }, [selectedClassId, attDate]);
+
+  // Fetch students for attitude dropdown
+  useEffect(() => {
+    if (!attClassId) return;
+    apiFetch<{ students: Student[] }>(`/students?class_id=${attClassId}`)
+      .then((res) => {
+        setClassStudents(res.students);
+        if (res.students[0]) setAttStudentId(res.students[0].id);
+      })
+      .catch(() => setClassStudents([]));
+  }, [attClassId]);
+
+  useRealtimeRefresh(['teaching', 'all'], () => {
+    void loadOverview(true);
+    void loadAttendanceRows();
+  });
+
+  const markAllPresent = () => {
+    setAttRows((prev) => prev.map((r) => ({ ...r, status: 'H' })));
+  };
+
+  const setStudentStatus = (studentId: number, status: AttendanceRow['status']) => {
+    setAttRows((prev) => prev.map((r) => (r.student_id === studentId ? { ...r, status } : r)));
+  };
+
+  const handleSaveAttendance = async () => {
+    setSavingAtt(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      await apiFetch('/teaching/attendance/bulk', {
+        method: 'POST',
+        body: JSON.stringify({
+          class_id: selectedClassId,
+          date: attDate,
+          records: attRows.map((r) => ({
+            student_id: r.student_id,
+            status: r.status,
+            note: r.note,
+          })),
+        }),
+      });
+      setFeedback('Presensi kelas berhasil disimpan.');
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan presensi.');
+    } finally {
+      setSavingAtt(false);
+    }
+  };
+
+  const handleAddJournal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiFetch('/teaching/journals', {
+        method: 'POST',
+        body: JSON.stringify({
+          class_id: jClassId,
+          date: jDate,
+          period_label: jPeriod,
+          topic: jTopic,
+          learning_outcome: jOutcome,
+          method: jMethod,
+          obstacles: jObstacles,
+          follow_up: jFollowUp,
+          photo_file_id: jPhoto?.id || null,
+        }),
+      });
+      if (jPhoto?.previewUrl) URL.revokeObjectURL(jPhoto.previewUrl);
+      setJPhoto(null);
+      setJTopic('');
+      setJOutcome('');
+      setJObstacles('');
+      setJFollowUp('');
+      setJAutoSave(null);
+      localStorage.removeItem(journalDraftKey);
+      setFeedback('Jurnal mengajar berhasil dicatat.');
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan jurnal.');
+    }
+  };
+
+  const handleAddSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/teaching/schedules', {
+        method: 'POST',
+        body: JSON.stringify({
+          class_id: schClassId,
+          day_of_week: schDay,
+          period_label: schPeriod,
+          start_time: schStart,
+          end_time: schEnd,
+          room: schRoom,
+        }),
+      });
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menambah jadwal.');
+    }
+  };
+
+  const handleAddAttitude = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/teaching/attitudes', {
+        method: 'POST',
+        body: JSON.stringify({
+          student_id: attStudentId,
+          date: new Date().toISOString().slice(0, 10),
+          dimension: attDimension,
+          polarity: attPolarity,
+          note: attNote,
+          follow_up: attFollow,
+        }),
+      });
+      setAttNote('');
+      setAttFollow('');
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan catatan sikap.');
+    }
+  };
+
+  const handleAddMaterial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/teaching/materials', {
+        method: 'POST',
+        body: JSON.stringify({
+          class_id: matClassId,
+          title: matTitle,
+          material_type: matType,
+          topic: matTopic,
+          description: matDesc,
+          external_url: matUrl,
+          file_id: matFile?.id || null,
+        }),
+      });
+      setMatTitle('');
+      setMatTopic('');
+      setMatDesc('');
+      setMatUrl('');
+      setMatFile(null);
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menambahkan LKPD/bahan ajar.');
+    }
+  };
+
+  const counts = {
+    H: attRows.filter((r) => r.status === 'H').length,
+    I: attRows.filter((r) => r.status === 'I').length,
+    S: attRows.filter((r) => r.status === 'S').length,
+    A: attRows.filter((r) => r.status === 'A').length,
+  };
+
+  const filteredJournals = journals.filter((j) =>
+    !jSearch.trim()
+      ? true
+      : j.topic.toLowerCase().includes(jSearch.toLowerCase()) ||
+        j.class_name.toLowerCase().includes(jSearch.toLowerCase())
+  );
+
+  const selectedClassName = classes.find((c) => c.id === selectedClassId)?.name || 'Kelas';
+  const teachingSigner = {
+    role: `Guru ${user.subject_name || 'Mata Pelajaran'}`,
+    name: user.name,
+    nip: user.nip,
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-fit">
+        {[
+          { id: 'presensi', label: 'Presensi Sekali Klik' },
+          { id: 'jurnal', label: 'Jurnal Mengajar' },
+          { id: 'jadwal', label: 'Jadwal Mengajar' },
+          { id: 'sikap', label: 'Catatan Sikap' },
+          { id: 'lkpd', label: 'LKPD & Bahan Ajar' },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setSubTab(t.id as TeachingSubTab)}
+            className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              subTab === t.id
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {error && (
+        <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300">
+          {error}
+        </div>
+      )}
+      {feedback && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-sm text-emerald-800 dark:text-emerald-300">
+          {feedback}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="h-48 rounded-2xl bg-slate-200 dark:bg-slate-800 animate-pulse" />
+      ) : subTab === 'presensi' ? (
+        <div className="space-y-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 mb-1">Kelas Diampu</label>
+                  <select
+                    value={selectedClassId}
+                    onChange={(e) => setSelectedClassId(Number(e.target.value))}
+                    className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-medium"
+                  >
+                    {classes.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 mb-1">Tanggal Pertemuan</label>
+                  <input
+                    type="date"
+                    value={attDate}
+                    onChange={(e) => setAttDate(e.target.value)}
+                    className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={markAllPresent}
+                  className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2"
+                >
+                  <CheckCheck className="w-4 h-4 text-[var(--accent)]" />
+                  <span>Tandai Semua Hadir (1 Klik)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={savingAtt}
+                  onClick={() => void handleSaveAttendance()}
+                  className="min-h-[42px] px-5 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-95"
+                >
+                  {savingAtt ? 'Menyimpan...' : 'Simpan Presensi'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs font-mono tabular-nums">
+              <div className="flex flex-wrap gap-4">
+                <span>Hadir (H): <strong className="text-emerald-600">{counts.H}</strong></span>
+                <span>Izin (I): <strong className="text-sky-600">{counts.I}</strong></span>
+                <span>Sakit (S): <strong className="text-amber-600">{counts.S}</strong></span>
+                <span>Alpa (A): <strong className="text-rose-600">{counts.A}</strong></span>
+              </div>
+              <ExportButtons
+                compact
+                onPrint={() =>
+                  printDocument({
+                    title: `Daftar Presensi Kelas ${selectedClassName} (${attDate})`,
+                    subtitle: `Mata Pelajaran: ${user.subject_name} · Guru: ${user.name}`,
+                    headers: ['NIS', 'Nama Siswa', 'L/P', 'Status', 'Keterangan'],
+                    rows: attRows.map((r) => [r.nis, r.name, r.gender, r.status, r.note || '-']),
+                    notes: [`Rekap: Hadir ${counts.H} · Izin ${counts.I} · Sakit ${counts.S} · Alpa ${counts.A}`],
+                    signer: teachingSigner,
+                  })
+                }
+                onExcel={() =>
+                  exportToExcel(
+                    `presensi_${selectedClassName}_${attDate}.xlsx`,
+                    'Presensi',
+                    ['NIS', 'Nama Siswa', 'L/P', 'Status', 'Keterangan'],
+                    attRows.map((r) => [r.nis, r.name, r.gender, r.status, r.note]),
+                    {
+                      title: `Daftar Presensi Kelas ${selectedClassName} (${attDate})`,
+                      subtitle: `Guru: ${user.name} · ${user.subject_name}`,
+                    }
+                  )
+                }
+                onWord={() =>
+                  void exportToWord(
+                    `presensi_${selectedClassName}_${attDate}.docx`,
+                    `Daftar Presensi Kelas ${selectedClassName} (${attDate})`,
+                    `Guru: ${user.name} · ${user.subject_name}`,
+                    ['NIS', 'Nama Siswa', 'L/P', 'Status', 'Keterangan'],
+                    attRows.map((r) => [r.nis, r.name, r.gender, r.status, r.note || '-']),
+                    [`Rekap: Hadir ${counts.H}, Izin ${counts.I}, Sakit ${counts.S}, Alpa ${counts.A}`],
+                    teachingSigner
+                  )
+                }
+                onPdf={() =>
+                  exportToPDF(
+                    `presensi_${selectedClassName}_${attDate}.pdf`,
+                    `Daftar Presensi Kelas ${selectedClassName} (${attDate})`,
+                    `Guru: ${user.name} · ${user.subject_name}`,
+                    ['NIS', 'Nama Siswa', 'L/P', 'Status', 'Keterangan'],
+                    attRows.map((r) => [r.nis, r.name, r.gender, r.status, r.note]),
+                    {
+                      notes: [`Rekap: Hadir ${counts.H} · Izin ${counts.I} · Sakit ${counts.S} · Alpa ${counts.A}`],
+                      signer: teachingSigner,
+                    }
+                  )
+                }
+              />
+            </div>
+
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {attRows.map((row) => (
+                <div
+                  key={row.student_id}
+                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div>
+                    <p className="font-medium text-sm text-slate-900 dark:text-slate-100">{row.name}</p>
+                    <p className="text-xs font-mono text-slate-500">
+                      NIS {row.nis} · {row.gender === 'L' ? 'Laki-laki' : 'Perempuan'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(['H', 'I', 'S', 'A'] as const).map((code) => {
+                      const active = row.status === code;
+                      const label = code === 'H' ? 'Hadir' : code === 'I' ? 'Izin' : code === 'S' ? 'Sakit' : 'Alpa';
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => setStudentStatus(row.student_id, code)}
+                          className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                            active
+                              ? code === 'H'
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : code === 'I'
+                                ? 'bg-sky-600 text-white border-sky-600'
+                                : code === 'S'
+                                ? 'bg-amber-600 text-white border-amber-600'
+                                : 'bg-rose-600 text-white border-rose-600'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Recent Attendance Recaps */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+              <h3 className="font-display font-semibold text-base">Riwayat Presensi Terakhir</h3>
+              <ExportButtons
+                compact
+                onPrint={() =>
+                  printDocument({
+                    title: `Riwayat Rekap Presensi — ${user.subject_name}`,
+                    subtitle: `Guru: ${user.name}`,
+                    headers: ['Tanggal', 'Kelas', 'Hadir', 'Izin', 'Sakit', 'Alpa'],
+                    rows: recaps.map((r) => [r.date, r.class_name, r.hadir, r.izin, r.sakit, r.alpa]),
+                    signer: teachingSigner,
+                  })
+                }
+                onExcel={() =>
+                  exportToExcel(
+                    'riwayat_presensi.xlsx',
+                    'Riwayat Presensi',
+                    ['Tanggal', 'Kelas', 'Hadir', 'Izin', 'Sakit', 'Alpa'],
+                    recaps.map((r) => [r.date, r.class_name, r.hadir, r.izin, r.sakit, r.alpa]),
+                    { title: `Riwayat Rekap Presensi — ${user.subject_name}`, subtitle: `Guru: ${user.name}` }
+                  )
+                }
+                onWord={() =>
+                  void exportToWord(
+                    'riwayat_presensi.docx',
+                    `Riwayat Rekap Presensi — ${user.subject_name}`,
+                    `Guru: ${user.name}`,
+                    ['Tanggal', 'Kelas', 'Hadir', 'Izin', 'Sakit', 'Alpa'],
+                    recaps.map((r) => [r.date, r.class_name, r.hadir, r.izin, r.sakit, r.alpa]),
+                    undefined,
+                    teachingSigner
+                  )
+                }
+                onPdf={() =>
+                  exportToPDF(
+                    'riwayat_presensi.pdf',
+                    `Riwayat Rekap Presensi — ${user.subject_name}`,
+                    `Guru: ${user.name}`,
+                    ['Tanggal', 'Kelas', 'Hadir', 'Izin', 'Sakit', 'Alpa'],
+                    recaps.map((r) => [r.date, r.class_name, r.hadir, r.izin, r.sakit, r.alpa]),
+                    { signer: teachingSigner }
+                  )
+                }
+              />
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-xs text-slate-500">
+                    <th className="py-2 pr-3">Tanggal</th>
+                    <th className="py-2 px-3">Kelas</th>
+                    <th className="py-2 px-2 text-right">Hadir</th>
+                    <th className="py-2 px-2 text-right">Izin</th>
+                    <th className="py-2 px-2 text-right">Sakit</th>
+                    <th className="py-2 pl-2 text-right">Alpa</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {recaps.map((r, i) => (
+                    <tr key={i}>
+                      <td className="py-2.5 pr-3 font-mono tabular-nums">{r.date}</td>
+                      <td className="py-2.5 px-3 font-medium">{r.class_name}</td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-emerald-600">{r.hadir}</td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-sky-600">{r.izin}</td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-amber-600">{r.sakit}</td>
+                      <td className="py-2.5 pl-2 text-right font-mono tabular-nums text-rose-600">{r.alpa}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : subTab === 'jurnal' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleAddJournal}
+            className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3.5 h-fit"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-semibold text-base">Catat Jurnal Mengajar</h3>
+              {jAutoSave && <span className="text-[11px] text-emerald-600">{jAutoSave}</span>}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Kelas</label>
+                <select
+                  value={jClassId}
+                  onChange={(e) => setJClassId(Number(e.target.value))}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                >
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Tanggal</label>
+                <input
+                  type="date"
+                  required
+                  value={jDate}
+                  onChange={(e) => setJDate(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Jam Pelajaran</label>
+                <input
+                  type="text"
+                  required
+                  value={jPeriod}
+                  onChange={(e) => setJPeriod(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Metode</label>
+                <input
+                  type="text"
+                  value={jMethod}
+                  onChange={(e) => setJMethod(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Materi Pokok</label>
+              <input
+                type="text"
+                required
+                value={jTopic}
+                onChange={(e) => setJTopic(e.target.value)}
+                placeholder="Topik pembelajaran hari ini"
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Ketercapaian Tujuan</label>
+              <textarea
+                rows={2}
+                value={jOutcome}
+                onChange={(e) => setJOutcome(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Catatan Kendala & Tindak Lanjut</label>
+              <textarea
+                rows={2}
+                value={jObstacles}
+                onChange={(e) => setJObstacles(e.target.value)}
+                placeholder="Kendala kelas dan rencana perbaikan"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1.5">
+                Foto Dokumentasi Pembelajaran (Opsional)
+              </label>
+              {jPhoto ? (
+                <div className="relative rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2.5 flex items-center gap-3">
+                  <img
+                    src={jPhoto.previewUrl}
+                    alt="Pratinjau foto jurnal"
+                    className="w-16 h-16 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-800"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                      {jPhoto.name}
+                    </p>
+                    <p className="text-[11px] text-emerald-600 font-medium mt-0.5">
+                      Foto siap dilampirkan
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      URL.revokeObjectURL(jPhoto.previewUrl);
+                      setJPhoto(null);
+                    }}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                    aria-label="Hapus foto lampiran"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <label className="min-h-[46px] px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-[var(--accent)] flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer transition-colors">
+                  <Camera className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                  <span className="truncate">
+                    {uploadingPhoto ? 'Mengunggah foto...' : 'Unggah foto kegiatan kelas (JPG, PNG, WebP)'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={uploadingPhoto}
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      if (!f.type.startsWith('image/')) {
+                        setError('Pilih berkas gambar (JPG, PNG, atau WebP).');
+                        e.target.value = '';
+                        return;
+                      }
+                      if (f.size > 10 * 1024 * 1024) {
+                        setError('Ukuran foto maksimal 10 MB.');
+                        e.target.value = '';
+                        return;
+                      }
+                      setUploadingPhoto(true);
+                      setError(null);
+                      try {
+                        const uploaded = await uploadFileToServer(f);
+                        const previewUrl = URL.createObjectURL(f);
+                        setJPhoto({ id: uploaded.id, name: uploaded.original_name, previewUrl });
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Gagal mengunggah foto.');
+                      } finally {
+                        setUploadingPhoto(false);
+                        e.target.value = '';
+                      }
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={uploadingPhoto}
+              className="w-full min-h-[42px] rounded-xl bg-[var(--accent)] text-white text-sm font-semibold disabled:opacity-60"
+            >
+              Simpan Jurnal Mengajar
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 space-y-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={jSearch}
+                  onChange={(e) => setJSearch(e.target.value)}
+                  placeholder="Cari materi atau kelas..."
+                  className="w-full min-h-[38px] pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                />
+              </div>
+              <ExportButtons
+                compact
+                onPrint={() =>
+                  printDocument({
+                    title: `Jurnal Mengajar — ${user.subject_name}`,
+                    subtitle: `Guru: ${user.name}`,
+                    headers: ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Hadir/Absen', 'Status', 'Kendala / Hasil'],
+                    rows: filteredJournals.map((j) => [
+                      j.date,
+                      j.class_name,
+                      j.period_label,
+                      j.topic,
+                      `${j.present_count} H / ${j.absent_count} TH`,
+                      j.status,
+                      j.obstacles || j.learning_outcome || '-',
+                    ]),
+                    signer: teachingSigner,
+                  })
+                }
+                onExcel={() =>
+                  exportToExcel(
+                    'jurnal_mengajar.xlsx',
+                    'Jurnal Mengajar',
+                    ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Metode', 'Hadir', 'Absen', 'Status', 'Ketercapaian', 'Kendala'],
+                    filteredJournals.map((j) => [
+                      j.date,
+                      j.class_name,
+                      j.period_label,
+                      j.topic,
+                      j.method,
+                      j.present_count,
+                      j.absent_count,
+                      j.status,
+                      j.learning_outcome,
+                      j.obstacles,
+                    ]),
+                    { title: `Jurnal Mengajar — ${user.subject_name}`, subtitle: `Guru: ${user.name}` }
+                  )
+                }
+                onWord={() =>
+                  void exportToWord(
+                    'jurnal_mengajar.docx',
+                    `Jurnal Mengajar — ${user.subject_name}`,
+                    `Guru: ${user.name}`,
+                    ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Hadir/Tdk', 'Catatan'],
+                    filteredJournals.map((j) => [
+                      j.date,
+                      j.class_name,
+                      j.period_label,
+                      j.topic,
+                      `${j.present_count}/${j.absent_count}`,
+                      j.obstacles || j.learning_outcome,
+                    ]),
+                    undefined,
+                    teachingSigner
+                  )
+                }
+                onPdf={() =>
+                  exportToPDF(
+                    'jurnal_mengajar.pdf',
+                    `Jurnal Mengajar — ${user.subject_name}`,
+                    `Guru: ${user.name}`,
+                    ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Hadir', 'Status'],
+                    filteredJournals.map((j) => [
+                      j.date,
+                      j.class_name,
+                      j.period_label,
+                      j.topic,
+                      `${j.present_count} H / ${j.absent_count} TH`,
+                      j.status,
+                    ]),
+                    { signer: teachingSigner }
+                  )
+                }
+              />
+            </div>
+
+            <div className="space-y-3">
+              {filteredJournals.map((j) => (
+                <article
+                  key={j.id}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="text-xs text-slate-500 font-mono tabular-nums">
+                        {j.date} · {j.class_name} · {j.period_label} · Hadir {j.present_count} / Absen{' '}
+                        {j.absent_count}
+                      </div>
+                      <h4 className="font-display font-semibold text-base text-slate-900 dark:text-slate-100 mt-1">
+                        {j.topic}
+                      </h4>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiFetch(`/teaching/journals/${j.id}`, { method: 'DELETE' });
+                        await loadOverview();
+                      }}
+                      className="p-2 text-slate-400 hover:text-rose-600"
+                      aria-label="Hapus jurnal"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                  {j.learning_outcome && (
+                    <p className="text-sm text-slate-600 dark:text-slate-300">{j.learning_outcome}</p>
+                  )}
+                  {j.obstacles && (
+                    <p className="text-xs text-amber-700 dark:text-amber-400">Kendala: {j.obstacles}</p>
+                  )}
+                  {j.photo_file_id && (
+                    <JournalPhotoThumb
+                      fileId={j.photo_file_id}
+                      fileName={j.photo_name || `foto-jurnal-${j.id}.jpg`}
+                      title={j.topic}
+                      onZoom={(url) =>
+                        setLightboxPhoto({
+                          url,
+                          title: `${j.class_name} · ${j.topic}`,
+                          fileId: j.photo_file_id!,
+                          fileName: j.photo_name || `foto-jurnal-${j.id}.jpg`,
+                        })
+                      }
+                    />
+                  )}
+                </article>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : subTab === 'jadwal' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleAddSchedule}
+            className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3.5 h-fit"
+          >
+            <h3 className="font-display font-semibold text-base">Tambah Jadwal Mengajar</h3>
+            <div>
+              <label className="block text-xs font-medium mb-1">Kelas</label>
+              <select
+                value={schClassId}
+                onChange={(e) => setSchClassId(Number(e.target.value))}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              >
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Hari</label>
+              <select
+                value={schDay}
+                onChange={(e) => setSchDay(Number(e.target.value))}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              >
+                {DAYS.slice(1).map((d, i) => (
+                  <option key={d} value={i + 1}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Mulai</label>
+                <input
+                  type="time"
+                  value={schStart}
+                  onChange={(e) => setSchStart(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Selesai</label>
+                <input
+                  type="time"
+                  value={schEnd}
+                  onChange={(e) => setSchEnd(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Jam Ke-</label>
+                <input
+                  type="text"
+                  value={schPeriod}
+                  onChange={(e) => setSchPeriod(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Ruangan</label>
+                <input
+                  type="text"
+                  value={schRoom}
+                  onChange={(e) => setSchRoom(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              className="w-full min-h-[42px] rounded-xl bg-[var(--accent)] text-white text-sm font-semibold flex items-center justify-center gap-2"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Simpan Jadwal</span>
+            </button>
+          </form>
+
+          <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <h3 className="font-display font-semibold text-base">Jadwal Mengajar Mingguan</h3>
+              <ExportButtons
+                compact
+                onPrint={() =>
+                  printDocument({
+                    title: `Jadwal Mengajar Mingguan — ${user.subject_name}`,
+                    subtitle: `Guru: ${user.name}`,
+                    headers: ['Hari', 'Kelas', 'Jam Ke-', 'Waktu', 'Ruangan'],
+                    rows: schedules.map((s) => [
+                      DAYS[s.day_of_week] || '-',
+                      s.class_name,
+                      s.period_label,
+                      `${s.start_time} – ${s.end_time}`,
+                      s.room,
+                    ]),
+                    signer: teachingSigner,
+                  })
+                }
+                onExcel={() =>
+                  exportToExcel(
+                    'jadwal_mengajar.xlsx',
+                    'Jadwal Mengajar',
+                    ['Hari', 'Kelas', 'Jam Ke-', 'Waktu', 'Ruangan'],
+                    schedules.map((s) => [
+                      DAYS[s.day_of_week] || '-',
+                      s.class_name,
+                      s.period_label,
+                      `${s.start_time} – ${s.end_time}`,
+                      s.room,
+                    ]),
+                    { title: `Jadwal Mengajar Mingguan — ${user.subject_name}`, subtitle: `Guru: ${user.name}` }
+                  )
+                }
+                onWord={() =>
+                  void exportToWord(
+                    'jadwal_mengajar.docx',
+                    `Jadwal Mengajar Mingguan — ${user.subject_name}`,
+                    `Guru: ${user.name}`,
+                    ['Hari', 'Kelas', 'Jam Ke-', 'Waktu', 'Ruangan'],
+                    schedules.map((s) => [
+                      DAYS[s.day_of_week] || '-',
+                      s.class_name,
+                      s.period_label,
+                      `${s.start_time} – ${s.end_time}`,
+                      s.room,
+                    ]),
+                    undefined,
+                    teachingSigner
+                  )
+                }
+                onPdf={() =>
+                  exportToPDF(
+                    'jadwal_mengajar.pdf',
+                    `Jadwal Mengajar Mingguan — ${user.subject_name}`,
+                    `Guru: ${user.name}`,
+                    ['Hari', 'Kelas', 'Jam Ke-', 'Waktu', 'Ruangan'],
+                    schedules.map((s) => [
+                      DAYS[s.day_of_week] || '-',
+                      s.class_name,
+                      s.period_label,
+                      `${s.start_time} – ${s.end_time}`,
+                      s.room,
+                    ]),
+                    { signer: teachingSigner }
+                  )
+                }
+              />
+            </div>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {schedules.map((s) => (
+                <div key={s.id} className="py-3 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-sm">
+                      {DAYS[s.day_of_week]} · Kelas {s.class_name}
+                    </p>
+                    <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                      {s.start_time} – {s.end_time} · {s.period_label} · {s.room}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiFetch(`/teaching/schedules/${s.id}`, { method: 'DELETE' });
+                      await loadOverview();
+                    }}
+                    className="p-2 text-slate-400 hover:text-rose-600"
+                    aria-label="Hapus jadwal"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : subTab === 'sikap' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleAddAttitude}
+            className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3.5 h-fit"
+          >
+            <h3 className="font-display font-semibold text-base">Catat Sikap Siswa</h3>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Kelas</label>
+                <select
+                  value={attClassId}
+                  onChange={(e) => setAttClassId(Number(e.target.value))}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                >
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Siswa</label>
+                <select
+                  value={attStudentId}
+                  onChange={(e) => setAttStudentId(Number(e.target.value))}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                >
+                  {classStudents.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Dimensi Karakter</label>
+                <select
+                  value={attDimension}
+                  onChange={(e) => setAttDimension(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                >
+                  <option value="Bernalar Kritis">Bernalar Kritis</option>
+                  <option value="Gotong Royong">Gotong Royong</option>
+                  <option value="Mandiri & Tanggung Jawab">Mandiri & Tanggung Jawab</option>
+                  <option value="Kreatif">Kreatif</option>
+                  <option value="Berakhlak Mulia">Berakhlak Mulia</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Kategori Catatan</label>
+                <select
+                  value={attPolarity}
+                  onChange={(e) => setAttPolarity(e.target.value as 'Positif' | 'Perlu Pembinaan')}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                >
+                  <option value="Positif">Positif</option>
+                  <option value="Perlu Pembinaan">Perlu Pembinaan</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Kejadian / Observasi</label>
+              <textarea
+                rows={3}
+                required
+                value={attNote}
+                onChange={(e) => setAttNote(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Tindak Lanjut</label>
+              <input
+                type="text"
+                value={attFollow}
+                onChange={(e) => setAttFollow(e.target.value)}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full min-h-[42px] rounded-xl bg-[var(--accent)] text-white text-sm font-semibold"
+            >
+              Simpan Catatan Sikap
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 space-y-3">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <h3 className="font-display font-semibold text-base">Daftar Catatan Sikap Siswa</h3>
+              <ExportButtons
+                compact
+                onPrint={() =>
+                  printDocument({
+                    title: `Catatan Sikap Siswa — ${user.subject_name}`,
+                    subtitle: `Guru: ${user.name}`,
+                    headers: ['Tanggal', 'Kelas', 'NIS', 'Nama Siswa', 'Dimensi', 'Kategori', 'Catatan', 'Tindak Lanjut'],
+                    rows: attitudes.map((a) => [
+                      a.date,
+                      a.class_name,
+                      a.nis,
+                      a.student_name,
+                      a.dimension,
+                      a.polarity,
+                      a.note,
+                      a.follow_up || '-',
+                    ]),
+                    signer: teachingSigner,
+                  })
+                }
+                onExcel={() =>
+                  exportToExcel(
+                    'catatan_sikap_siswa.xlsx',
+                    'Catatan Sikap',
+                    ['Tanggal', 'Kelas', 'NIS', 'Nama Siswa', 'Dimensi', 'Kategori', 'Catatan', 'Tindak Lanjut'],
+                    attitudes.map((a) => [
+                      a.date,
+                      a.class_name,
+                      a.nis,
+                      a.student_name,
+                      a.dimension,
+                      a.polarity,
+                      a.note,
+                      a.follow_up || '-',
+                    ]),
+                    { title: `Catatan Sikap Siswa — ${user.subject_name}`, subtitle: `Guru: ${user.name}` }
+                  )
+                }
+                onWord={() =>
+                  void exportToWord(
+                    'catatan_sikap_siswa.docx',
+                    `Catatan Sikap Siswa — ${user.subject_name}`,
+                    `Guru: ${user.name}`,
+                    ['Tanggal', 'Kelas', 'Nama Siswa', 'Dimensi', 'Kategori', 'Catatan & Tindak Lanjut'],
+                    attitudes.map((a) => [
+                      a.date,
+                      a.class_name,
+                      `${a.student_name} (${a.nis})`,
+                      a.dimension,
+                      a.polarity,
+                      a.follow_up ? `${a.note} — Tindak lanjut: ${a.follow_up}` : a.note,
+                    ]),
+                    undefined,
+                    teachingSigner
+                  )
+                }
+                onPdf={() =>
+                  exportToPDF(
+                    'catatan_sikap_siswa.pdf',
+                    `Catatan Sikap Siswa — ${user.subject_name}`,
+                    `Guru: ${user.name}`,
+                    ['Tanggal', 'Kelas', 'Nama Siswa', 'Dimensi', 'Kategori', 'Catatan'],
+                    attitudes.map((a) => [a.date, a.class_name, a.student_name, a.dimension, a.polarity, a.note]),
+                    { signer: teachingSigner }
+                  )
+                }
+              />
+            </div>
+            {attitudes.map((a) => (
+              <div
+                key={a.id}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex items-start justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="text-xs text-slate-500">
+                    <span className="font-mono">{a.date}</span> · <span>{a.class_name}</span> ·{' '}
+                    <span>{a.dimension}</span> ·{' '}
+                    <span
+                      className={
+                        a.polarity === 'Positif'
+                          ? 'text-emerald-600 font-semibold'
+                          : 'text-amber-600 font-semibold'
+                      }
+                    >
+                      {a.polarity}
+                    </span>
+                  </div>
+                  <h4 className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                    {a.student_name} (NIS {a.nis})
+                  </h4>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{a.note}</p>
+                  {a.follow_up && <p className="text-xs text-slate-500">Tindak lanjut: {a.follow_up}</p>}
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await apiFetch(`/teaching/attitudes/${a.id}`, { method: 'DELETE' });
+                    await loadOverview();
+                  }}
+                  className="p-2 text-slate-400 hover:text-rose-600"
+                  aria-label="Hapus catatan sikap"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        /* LKPD & Bahan Ajar */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleAddMaterial}
+            className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3.5 h-fit"
+          >
+            <h3 className="font-display font-semibold text-base">Tambah LKPD / Bahan Ajar</h3>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Kelas</label>
+                <select
+                  value={matClassId}
+                  onChange={(e) => setMatClassId(Number(e.target.value))}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                >
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Jenis</label>
+                <select
+                  value={matType}
+                  onChange={(e) => setMatType(e.target.value as LearningMaterial['material_type'])}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                >
+                  <option value="LKPD">LKPD</option>
+                  <option value="Bahan Ajar">Bahan Ajar</option>
+                  <option value="Presentasi">Presentasi</option>
+                  <option value="Tautan">Tautan</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Judul</label>
+              <input
+                type="text"
+                required
+                value={matTitle}
+                onChange={(e) => setMatTitle(e.target.value)}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Topik / Bab</label>
+              <input
+                type="text"
+                required
+                value={matTopic}
+                onChange={(e) => setMatTopic(e.target.value)}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Deskripsi</label>
+              <textarea
+                rows={2}
+                value={matDesc}
+                onChange={(e) => setMatDesc(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Unggah Berkas (Opsional)</label>
+              <label className="min-h-[40px] px-3 py-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer">
+                <Upload className="w-4 h-4 shrink-0" />
+                <span className="truncate">{matFile ? matFile.name : 'Pilih berkas LKPD / modul'}</span>
+                <input
+                  type="file"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    try {
+                      const uploaded = await uploadFileToServer(f);
+                      setMatFile({ id: uploaded.id, name: uploaded.original_name });
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Gagal unggah berkas.');
+                    }
+                  }}
+                />
+              </label>
+            </div>
+            <button
+              type="submit"
+              className="w-full min-h-[42px] rounded-xl bg-[var(--accent)] text-white text-sm font-semibold"
+            >
+              Simpan Bahan Ajar
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 space-y-3">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <h3 className="font-display font-semibold text-base">Daftar LKPD & Bahan Ajar</h3>
+              <ExportButtons
+                compact
+                onPrint={() =>
+                  printDocument({
+                    title: `Daftar LKPD & Bahan Ajar — ${user.subject_name}`,
+                    subtitle: `Guru: ${user.name}`,
+                    headers: ['Jenis', 'Kelas', 'Topik / Bab', 'Judul', 'Deskripsi'],
+                    rows: materials.map((m) => [m.material_type, m.class_name, m.topic, m.title, m.description || '-']),
+                    signer: teachingSigner,
+                  })
+                }
+                onExcel={() =>
+                  exportToExcel(
+                    'lkpd_bahan_ajar.xlsx',
+                    'LKPD Bahan Ajar',
+                    ['Jenis', 'Kelas', 'Topik / Bab', 'Judul', 'Deskripsi', 'Tautan'],
+                    materials.map((m) => [
+                      m.material_type,
+                      m.class_name,
+                      m.topic,
+                      m.title,
+                      m.description || '-',
+                      m.external_url || '-',
+                    ]),
+                    { title: `Daftar LKPD & Bahan Ajar — ${user.subject_name}`, subtitle: `Guru: ${user.name}` }
+                  )
+                }
+                onWord={() =>
+                  void exportToWord(
+                    'lkpd_bahan_ajar.docx',
+                    `Daftar LKPD & Bahan Ajar — ${user.subject_name}`,
+                    `Guru: ${user.name}`,
+                    ['Jenis', 'Kelas', 'Topik / Bab', 'Judul', 'Deskripsi'],
+                    materials.map((m) => [m.material_type, m.class_name, m.topic, m.title, m.description || '-']),
+                    undefined,
+                    teachingSigner
+                  )
+                }
+                onPdf={() =>
+                  exportToPDF(
+                    'lkpd_bahan_ajar.pdf',
+                    `Daftar LKPD & Bahan Ajar — ${user.subject_name}`,
+                    `Guru: ${user.name}`,
+                    ['Jenis', 'Kelas', 'Topik / Bab', 'Judul', 'Deskripsi'],
+                    materials.map((m) => [m.material_type, m.class_name, m.topic, m.title, m.description || '-']),
+                    { signer: teachingSigner }
+                  )
+                }
+              />
+            </div>
+            {materials.map((m) => (
+              <div
+                key={m.id}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex items-start justify-between gap-3"
+              >
+                <div className="space-y-1.5">
+                  <div className="text-xs text-slate-500">
+                    <span className="font-semibold text-[var(--accent)]">{m.material_type}</span> · {m.class_name} ·{' '}
+                    {m.topic}
+                  </div>
+                  <h4 className="font-display font-semibold text-base">{m.title}</h4>
+                  {m.description && <p className="text-sm text-slate-600 dark:text-slate-300">{m.description}</p>}
+                  <div className="flex flex-wrap gap-3 pt-1">
+                    {m.file_id && (
+                      <button
+                        type="button"
+                        onClick={() => void downloadProtectedFile(m.file_id!, m.file_name || 'bahan_ajar')}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)] hover:underline"
+                      >
+                        <Paperclip className="w-3.5 h-3.5" />
+                        <span>{m.file_name}</span>
+                        <Download className="w-3 h-3" />
+                      </button>
+                    )}
+                    {m.external_url && (
+                      <a
+                        href={m.external_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-sky-600 hover:underline"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Buka Tautan</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await apiFetch(`/teaching/materials/${m.id}`, { method: 'DELETE' });
+                    await loadOverview();
+                  }}
+                  className="p-2 text-slate-400 hover:text-rose-600"
+                  aria-label="Hapus materi"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {lightboxPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setLightboxPhoto(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-800"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <p className="font-display font-semibold text-sm truncate">{lightboxPhoto.title}</p>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void downloadProtectedFile(lightboxPhoto.fileId, lightboxPhoto.fileName)}
+                  className="px-2.5 py-1 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Unduh</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxPhoto(null)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                  aria-label="Tutup pratinjau foto"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="bg-slate-950 flex items-center justify-center max-h-[75vh] overflow-auto">
+              <img
+                src={lightboxPhoto.url}
+                alt={lightboxPhoto.title}
+                className="max-h-[75vh] w-auto object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
