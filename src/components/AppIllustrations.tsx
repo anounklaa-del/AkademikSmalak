@@ -1,24 +1,18 @@
 import React from 'react';
 
+export const SCHOOL_LOGO_SRC = '/assets/aistudio/image_7e5a6aab.png';
+
 export const SchoolEmblem: React.FC<{ className?: string }> = ({ className = 'w-11 h-11' }) => (
-  <svg viewBox="0 0 64 64" className={className} fill="none" aria-hidden="true">
-    <path
-      d="M32 4L54 12V30C54 44.5 44.4 55.3 32 60C19.6 55.3 10 44.5 10 30V12L32 4Z"
-      fill="#0D47A1"
-      stroke="#FACC15"
-      strokeWidth="3"
+  <span
+    className={`inline-flex items-center justify-center rounded-xl bg-white/95 p-1 shadow-xs ring-1 ring-slate-200/70 dark:ring-white/20 overflow-hidden shrink-0 ${className}`}
+  >
+    <img
+      src={SCHOOL_LOGO_SRC}
+      alt="Logo SMA Negeri 1 Alalak"
+      className="w-full h-full object-contain select-none"
+      draggable={false}
     />
-    <path
-      d="M32 9L49 15.2V30C49 41.6 41.4 50.4 32 54.4C22.6 50.4 15 41.6 15 30V15.2L32 9Z"
-      fill="#1565C0"
-    />
-    <path
-      d="M21 26C25 24 29 24.5 32 27C35 24.5 39 24 43 26V40C39 38.2 35 38.6 32 40.8C29 38.6 25 38.2 21 40V26Z"
-      fill="#FFFFFF"
-    />
-    <path d="M32 27V40.8" stroke="#0D47A1" strokeWidth="2" />
-    <path d="M32 14L34.2 18.6L39.2 19.3L35.6 22.8L36.5 27.8L32 25.4L27.5 27.8L28.4 22.8L24.8 19.3L29.8 18.6L32 14Z" fill="#FACC15" />
-  </svg>
+  </span>
 );
 
 export const HeroTeachersIllustration: React.FC<{ className?: string }> = ({ className = 'w-56 h-36' }) => (

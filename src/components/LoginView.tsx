@@ -126,7 +126,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <header className="w-full bg-[#0B4EA6] dark:bg-[#0A3472] text-white shadow-xs">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <SchoolEmblem className="w-9 h-9 shrink-0" />
+            <SchoolEmblem className="w-10 h-10 shrink-0" />
             <div>
               <span className="font-display font-bold text-base sm:text-lg tracking-tight block leading-tight">
                 Administrasi Guru

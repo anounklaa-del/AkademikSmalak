@@ -6,6 +6,7 @@ import {
   BorderStyle,
   Document,
   HeadingLevel,
+  ImageRun,
   Packer,
   Paragraph,
   ShadingType,
@@ -15,6 +16,46 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
+
+const SCHOOL_LOGO_URL = '/assets/aistudio/image_7e5a6aab.png';
+let cachedLogoBytes: Uint8Array | null | undefined;
+let cachedLogoDataUrl: string | null | undefined;
+
+async function getSchoolLogoBytes(): Promise<Uint8Array | null> {
+  if (cachedLogoBytes !== undefined) return cachedLogoBytes;
+  try {
+    const res = await fetch(SCHOOL_LOGO_URL);
+    if (!res.ok) {
+      cachedLogoBytes = null;
+      return null;
+    }
+    cachedLogoBytes = new Uint8Array(await res.arrayBuffer());
+    return cachedLogoBytes;
+  } catch {
+    cachedLogoBytes = null;
+    return null;
+  }
+}
+
+async function getSchoolLogoDataUrl(): Promise<string | null> {
+  if (cachedLogoDataUrl !== undefined) return cachedLogoDataUrl;
+  const bytes = await getSchoolLogoBytes();
+  if (!bytes) {
+    cachedLogoDataUrl = null;
+    return null;
+  }
+  try {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    cachedLogoDataUrl = `data:image/png;base64,${btoa(binary)}`;
+    return cachedLogoDataUrl;
+  } catch {
+    cachedLogoDataUrl = null;
+    return null;
+  }
+}
 
 export interface ExportSigner {
   role?: string;
@@ -93,35 +134,46 @@ export function exportToExcel(
   );
 }
 
-export function exportToPDF(
+export async function exportToPDF(
   filename: string,
   title: string,
   subtitle: string,
   headers: string[],
   rows: Array<Array<string | number>>,
   options?: ExportOptions
-): void {
+): Promise<void> {
   const orientation = options?.orientation || (headers.length > 6 ? 'landscape' : 'portrait');
   const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const printDate = formatPrintDate();
+  const logoDataUrl = await getSchoolLogoDataUrl();
 
   // Formal School Header (Kop)
+  let kopTextX = 14;
+  if (logoDataUrl) {
+    try {
+      doc.addImage(logoDataUrl, 'PNG', 14, 7.5, 11, 11);
+      kopTextX = 28;
+    } catch {
+      kopTextX = 14;
+    }
+  }
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(11, 78, 166);
-  doc.text('SMA NEGERI 1 ALALAK', 14, 13);
+  doc.text('SMA NEGERI 1 ALALAK', kopTextX, 13);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
-  doc.text('Sistem Administrasi Guru Terpadu', 14, 17.5);
+  doc.text('Sistem Administrasi Guru Terpadu', kopTextX, 17.5);
   doc.text(`Dicetak: ${printDate}`, pageWidth - 14, 17.5, { align: 'right' });
 
   doc.setDrawColor(11, 78, 166);
   doc.setLineWidth(0.6);
-  doc.line(14, 20, pageWidth - 14, 20);
+  doc.line(14, 20.5, pageWidth - 14, 20.5);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
@@ -257,12 +309,26 @@ export async function exportToWord(
       })
   );
 
+  const logoBytes = await getSchoolLogoBytes();
+  const kopRuns: Array<TextRun | ImageRun> = [];
+  if (logoBytes) {
+    kopRuns.push(
+      new ImageRun({
+        type: 'png',
+        data: logoBytes,
+        transformation: { width: 28, height: 28 },
+      }),
+      new TextRun({ text: '  ', size: 18 })
+    );
+  }
+  kopRuns.push(
+    new TextRun({ text: 'SMA NEGERI 1 ALALAK  |  ', bold: true, size: 18, color: '0B4EA6' }),
+    new TextRun({ text: 'Sistem Administrasi Guru Terpadu', size: 18, color: '64748B' })
+  );
+
   const children: Array<Paragraph | Table> = [
     new Paragraph({
-      children: [
-        new TextRun({ text: 'SMA NEGERI 1 ALALAK  |  ', bold: true, size: 18, color: '0B4EA6' }),
-        new TextRun({ text: 'Sistem Administrasi Guru Terpadu', size: 18, color: '64748B' }),
-      ],
+      children: kopRuns,
     }),
     new Paragraph({
       spacing: { before: 120, after: 60 },
@@ -371,13 +437,21 @@ export function printDocument(params: PrintDocumentParams): void {
     'border-bottom: 2px solid #0B4EA6; padding-bottom: 10px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;';
 
   const leftHead = document.createElement('div');
+  leftHead.style.cssText = 'display: flex; align-items: center; gap: 10px;';
+  const logoImg = document.createElement('img');
+  logoImg.src = SCHOOL_LOGO_URL;
+  logoImg.alt = 'Logo SMA Negeri 1 Alalak';
+  logoImg.style.cssText = 'width: 38px; height: 38px; object-fit: contain; flex-shrink: 0;';
+
+  const titleGroup = document.createElement('div');
   const schoolTitle = document.createElement('div');
   schoolTitle.textContent = 'SMA NEGERI 1 ALALAK';
   schoolTitle.style.cssText = 'font-size: 12px; font-weight: 700; color: #0B4EA6; letter-spacing: 0.04em;';
   const appSub = document.createElement('div');
   appSub.textContent = 'Sistem Administrasi Guru Terpadu';
   appSub.style.cssText = 'font-size: 10px; color: #64748B; margin-top: 2px;';
-  leftHead.append(schoolTitle, appSub);
+  titleGroup.append(schoolTitle, appSub);
+  leftHead.append(logoImg, titleGroup);
 
   const rightHead = document.createElement('div');
   rightHead.textContent = `Dicetak: ${printDate}`;

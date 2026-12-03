@@ -283,8 +283,8 @@ export default function App() {
         }`}
       >
         {/* Top Emblem & School Name */}
-        <div className="px-4 py-5 flex flex-col items-center text-center gap-2">
-          <SchoolEmblem className="w-12 h-12 shrink-0" />
+        <div className="px-4 py-5 flex flex-col items-center text-center gap-2.5">
+          <SchoolEmblem className={sidebarCollapsed ? 'w-11 h-11' : 'w-16 h-16'} />
           {!sidebarCollapsed && (
             <p className="font-display font-bold text-sm leading-tight text-white">
               SMA Negeri 1 Alalak
