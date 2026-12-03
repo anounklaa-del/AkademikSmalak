@@ -2278,6 +2278,167 @@ export async function firebaseApiFetch<T = unknown>(
   }
 
   // -----------------------------------------------------------------------
+  // LAPORAN REKAP PERIODE (/reports/*)
+  // -----------------------------------------------------------------------
+  if (pathname === '/reports/recap' && method === 'GET') {
+    const ctx = await requireSession('guru');
+    const now = new Date();
+    const defaultYear = String(now.getFullYear());
+    const defaultMonth = now.toISOString().slice(0, 7);
+
+    const periodParam = asCleanStr(searchParams.get('period'), 20);
+    const period: 'month' | 'semester' | 'year' =
+      periodParam === 'semester' || periodParam === 'year' ? periodParam : 'month';
+    const month = asCleanStr(searchParams.get('month'), 10) || defaultMonth;
+    const semester = asCleanStr(searchParams.get('semester'), 10) === 'Genap' ? 'Genap' : 'Ganjil';
+    const year = asCleanStr(searchParams.get('year'), 6) || defaultYear;
+    const classId = Number(searchParams.get('class_id') || 0);
+
+    if (classId && !teacherOwnsClass(ctx, classId)) {
+      throw new Error('Akses ditolak. Kelas tersebut bukan kelas Anda.');
+    }
+
+    const [jrnSnap, attSnap, fileMap, allStudents] = await Promise.all([
+      getTeacherOwnedDocs('teachingJournals', ctx.uid),
+      getTeacherOwnedDocs('attendances', ctx.uid),
+      getFileNameMap(ctx.uid),
+      getTeacherClassStudents(ctx, classId || undefined),
+    ]);
+
+    const classNameById = new Map(ctx.classes.map((c) => [c.id, c.name]));
+
+    const yearSet = new Set<string>([defaultYear]);
+    if (ctx.activeYear?.start_date && /^\d{4}/.test(ctx.activeYear.start_date)) {
+      yearSet.add(ctx.activeYear.start_date.slice(0, 4));
+    }
+    if (ctx.activeYear?.end_date && /^\d{4}/.test(ctx.activeYear.end_date)) {
+      yearSet.add(ctx.activeYear.end_date.slice(0, 4));
+    }
+
+    const matchesPeriod = (dateStr: string): boolean => {
+      if (!dateStr) return false;
+      if (period === 'month') {
+        return dateStr.startsWith(month);
+      }
+      if (period === 'semester') {
+        if (semester === 'Ganjil') {
+          return dateStr >= `${year}-07-01` && dateStr <= `${year}-12-31`;
+        }
+        return dateStr >= `${year}-01-01` && dateStr <= `${year}-06-30`;
+      }
+      return dateStr.startsWith(`${year}-`);
+    };
+
+    const journals: TeachingJournal[] = [];
+    for (const d of jrnSnap.docs) {
+      const data = d.data();
+      const dateStr = String(data.date || '');
+      if (/^\d{4}/.test(dateStr)) yearSet.add(dateStr.slice(0, 4));
+      const cid = Number(data.classId || 0);
+      if (classId && cid !== classId) continue;
+      if (!matchesPeriod(dateStr)) continue;
+      const photoId = data.photoFileId ? Number(data.photoFileId) : null;
+      journals.push({
+        id: Number(data.numericId || 0),
+        class_id: cid,
+        class_name: classNameById.get(cid) || String(data.className || ''),
+        date: dateStr,
+        period_label: String(data.periodLabel || ''),
+        topic: String(data.topic || ''),
+        learning_outcome: String(data.learningOutcome || ''),
+        method: String(data.method || ''),
+        obstacles: String(data.obstacles || ''),
+        follow_up: String(data.followUp || ''),
+        present_count: Number(data.presentCount || 0),
+        absent_count: Number(data.absentCount || 0),
+        status: data.status === 'Tertunda' ? ('Tertunda' as const) : ('Terlaksana' as const),
+        photo_file_id: photoId,
+        photo_name: photoId ? fileMap.get(photoId) || String(data.photoName || '') || null : null,
+      });
+    }
+    journals.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+
+    const recapMap = new Map<
+      string,
+      { date: string; class_id: number; class_name: string; hadir: number; izin: number; sakit: number; alpa: number }
+    >();
+    const studentCountMap = new Map<string, { hadir: number; izin: number; sakit: number; alpa: number }>();
+
+    for (const d of attSnap.docs) {
+      const a = d.data();
+      const dateStr = String(a.date || '');
+      if (/^\d{4}/.test(dateStr)) yearSet.add(dateStr.slice(0, 4));
+      const cid = Number(a.classId || 0);
+      const sid = Number(a.studentId || 0);
+      if (classId && cid !== classId) continue;
+      if (!matchesPeriod(dateStr)) continue;
+
+      const key = `${dateStr}|${cid}`;
+      const existing = recapMap.get(key) || {
+        date: dateStr,
+        class_id: cid,
+        class_name: classNameById.get(cid) || '-',
+        hadir: 0,
+        izin: 0,
+        sakit: 0,
+        alpa: 0,
+      };
+      if (a.status === 'H') existing.hadir++;
+      else if (a.status === 'I') existing.izin++;
+      else if (a.status === 'S') existing.sakit++;
+      else if (a.status === 'A') existing.alpa++;
+      recapMap.set(key, existing);
+
+      const sKey = `${cid}|${sid}`;
+      const sExisting = studentCountMap.get(sKey) || { hadir: 0, izin: 0, sakit: 0, alpa: 0 };
+      if (a.status === 'H') sExisting.hadir++;
+      else if (a.status === 'I') sExisting.izin++;
+      else if (a.status === 'S') sExisting.sakit++;
+      else if (a.status === 'A') sExisting.alpa++;
+      studentCountMap.set(sKey, sExisting);
+    }
+
+    const attendanceRecaps = Array.from(recapMap.values()).sort(
+      (a, b) => b.date.localeCompare(a.date) || a.class_name.localeCompare(b.class_name)
+    );
+
+    const studentAttendanceRecaps: StudentAttendanceRecap[] = allStudents
+      .map((s) => {
+        const c = studentCountMap.get(`${s.class_id}|${s.id}`) || {
+          hadir: 0,
+          izin: 0,
+          sakit: 0,
+          alpa: 0,
+        };
+        const total = c.hadir + c.izin + c.sakit + c.alpa;
+        return {
+          student_id: s.id,
+          nis: s.nis,
+          name: s.name,
+          gender: s.gender,
+          class_id: s.class_id,
+          class_name: classNameById.get(s.class_id) || s.class_name || '-',
+          hadir: c.hadir,
+          izin: c.izin,
+          sakit: c.sakit,
+          alpa: c.alpa,
+          total,
+        };
+      })
+      .sort((a, b) => a.class_name.localeCompare(b.class_name) || a.name.localeCompare(b.name));
+
+    const availableYears = Array.from(yearSet).sort((a, b) => b.localeCompare(a));
+
+    return {
+      journals,
+      attendanceRecaps,
+      studentAttendanceRecaps,
+      availableYears,
+      activeYear: ctx.activeYear,
+    } as T;
+  }
+
+  // -----------------------------------------------------------------------
   // PENILAIAN (/grading/*)
   // -----------------------------------------------------------------------
   if (pathname === '/grading/overview' && method === 'GET') {

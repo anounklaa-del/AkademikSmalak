@@ -1,6 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { FileSpreadsheet, FileText, FileType2, Printer } from 'lucide-react';
-import { apiFetch } from '../lib/api.ts';
+import {
+  Calendar,
+  Camera,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  FileType2,
+  Printer,
+  Search,
+  X,
+  ZoomIn,
+} from 'lucide-react';
+import { apiFetch, downloadProtectedFile, fetchProtectedFileUrl } from '../lib/api.ts';
 import {
   exportToExcel,
   exportToPDF,
@@ -8,40 +19,249 @@ import {
   prepareEmbeddedImages,
   printDocument,
 } from '../lib/exportUtils.ts';
+import { useRealtimeRefresh } from '../lib/realtime.ts';
 import type {
   ClassItem,
   CurriculumDoc,
   GradeRow,
   LabInventoryItem,
+  StudentAttendanceRecap,
   TeacherDocument,
   TeachingJournal,
   User,
 } from '../types.ts';
+import { ExportButtons } from './ExportButtons.tsx';
 
 interface ReportsViewProps {
   user: User;
   classes: ClassItem[];
 }
 
+type PeriodMode = 'month' | 'semester' | 'year';
+type RecapSection = 'journals' | 'students' | 'daily';
+
+interface DailyAttendanceRecap {
+  date: string;
+  class_id: number;
+  class_name: string;
+  hadir: number;
+  izin: number;
+  sakit: number;
+  alpa: number;
+}
+
+const MONTH_NAMES = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+function formatMonthLabel(ym: string): string {
+  const [y, m] = ym.split('-');
+  const idx = Number(m) - 1;
+  return MONTH_NAMES[idx] ? `${MONTH_NAMES[idx]} ${y}` : ym;
+}
+
+const ReportJournalPhotoThumb: React.FC<{
+  fileId: number;
+  fileName: string;
+  topic: string;
+  onZoom: (info: { url: string; fileId: number; fileName: string; title: string }) => void;
+}> = ({ fileId, fileName, topic, onZoom }) => {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = '';
+    fetchProtectedFileUrl(fileId)
+      .then((u) => {
+        if (active) {
+          objectUrl = u;
+          setUrl(u);
+        } else {
+          URL.revokeObjectURL(u);
+        }
+      })
+      .catch(() => {
+        if (active) setUrl(null);
+      });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [fileId]);
+
+  if (!url) {
+    return (
+      <div className="w-32 h-20 rounded-lg bg-slate-100 dark:bg-slate-800 animate-pulse mx-auto" />
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onZoom({ url, fileId, fileName, title: topic })}
+      className="group relative w-32 h-20 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-950 block mx-auto"
+      title={`Lihat foto: ${fileName}`}
+    >
+      <img
+        src={url}
+        alt={`Dokumentasi ${topic}`}
+        className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+      />
+      <span className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-center justify-center">
+        <ZoomIn className="w-4 h-4 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+      </span>
+    </button>
+  );
+};
+
 export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
+  const now = new Date();
   const [selectedClassId, setSelectedClassId] = useState<number>(classes[0]?.id || 0);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Period recap filters
+  const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
+  const [recapMonth, setRecapMonth] = useState<string>(now.toISOString().slice(0, 7));
+  const [recapSemester, setRecapSemester] = useState<'Ganjil' | 'Genap'>(
+    now.getMonth() >= 6 ? 'Ganjil' : 'Genap'
+  );
+  const [recapYear, setRecapYear] = useState<string>(String(now.getFullYear()));
+  const [recapClassId, setRecapClassId] = useState<number>(0); // 0 = Semua Kelas
+  const [recapSection, setRecapSection] = useState<RecapSection>('journals');
+  const [recapSearch, setRecapSearch] = useState<string>('');
+
+  // Recap data state
+  const [recapLoading, setRecapLoading] = useState<boolean>(true);
+  const [recapJournals, setRecapJournals] = useState<TeachingJournal[]>([]);
+  const [recapDaily, setRecapDaily] = useState<DailyAttendanceRecap[]>([]);
+  const [recapStudents, setRecapStudents] = useState<StudentAttendanceRecap[]>([]);
+  const [availableYears, setAvailableYears] = useState<string[]>([String(now.getFullYear())]);
+  const [lightboxPhoto, setLightboxPhoto] = useState<{
+    url: string;
+    fileId: number;
+    fileName: string;
+    title: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!selectedClassId && classes[0]) setSelectedClassId(classes[0].id);
   }, [classes, selectedClassId]);
 
+  const loadPeriodRecap = async (silent = false) => {
+    if (!silent) setRecapLoading(true);
+    try {
+      const qs = new URLSearchParams({
+        period: periodMode,
+        month: recapMonth,
+        semester: recapSemester,
+        year: recapYear,
+        class_id: String(recapClassId),
+      });
+      const res = await apiFetch<{
+        journals: TeachingJournal[];
+        attendanceRecaps: DailyAttendanceRecap[];
+        studentAttendanceRecaps: StudentAttendanceRecap[];
+        availableYears: string[];
+      }>(`/reports/recap?${qs.toString()}`);
+
+      setRecapJournals(res.journals || []);
+      setRecapDaily(res.attendanceRecaps || []);
+      setRecapStudents(res.studentAttendanceRecaps || []);
+      if (res.availableYears?.length) {
+        setAvailableYears(res.availableYears);
+      }
+      setError(null);
+    } catch (err) {
+      if (!silent) {
+        setError(err instanceof Error ? err.message : 'Gagal memuat rekap periode.');
+      }
+    } finally {
+      if (!silent) setRecapLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadPeriodRecap(false);
+  }, [periodMode, recapMonth, recapSemester, recapYear, recapClassId]);
+
+  useRealtimeRefresh(['teaching', 'all'], () => {
+    void loadPeriodRecap(true);
+  });
+
   const className = classes.find((c) => c.id === selectedClassId)?.name || 'Kelas';
+  const recapClassName =
+    recapClassId === 0 ? 'Semua Kelas' : classes.find((c) => c.id === recapClassId)?.name || 'Kelas';
+
+  const periodLabel =
+    periodMode === 'month'
+      ? `Bulan ${formatMonthLabel(recapMonth)}`
+      : periodMode === 'semester'
+      ? `Semester ${recapSemester} (${recapSemester === 'Ganjil' ? 'Jul–Des' : 'Jan–Jun'}) ${recapYear}`
+      : `Tahun ${recapYear}`;
+
+  const periodSlug =
+    periodMode === 'month'
+      ? recapMonth
+      : periodMode === 'semester'
+      ? `${recapYear}_sem_${recapSemester.toLowerCase()}`
+      : recapYear;
+
   const signer = {
     role: `Guru ${user.subject_name || 'Mata Pelajaran'}`,
     name: user.name,
     nip: user.nip,
   };
 
+  const q = recapSearch.trim().toLowerCase();
+  const filteredRecapJournals = recapJournals.filter((j) =>
+    !q
+      ? true
+      : j.topic.toLowerCase().includes(q) ||
+        j.class_name.toLowerCase().includes(q) ||
+        j.method.toLowerCase().includes(q)
+  );
+  const filteredRecapStudents = recapStudents.filter((s) =>
+    !q
+      ? true
+      : s.name.toLowerCase().includes(q) ||
+        s.nis.toLowerCase().includes(q) ||
+        s.class_name.toLowerCase().includes(q)
+  );
+  const filteredRecapDaily = recapDaily.filter((d) =>
+    !q ? true : d.class_name.toLowerCase().includes(q) || d.date.includes(q)
+  );
+
+  const periodAttTotals = recapStudents.reduce(
+    (acc, s) => ({
+      hadir: acc.hadir + s.hadir,
+      izin: acc.izin + s.izin,
+      sakit: acc.sakit + s.sakit,
+      alpa: acc.alpa + s.alpa,
+      total: acc.total + s.total,
+    }),
+    { hadir: 0, izin: 0, sakit: 0, alpa: 0, total: 0 }
+  );
+  const periodAttPct =
+    periodAttTotals.total > 0 ? Math.round((periodAttTotals.hadir / periodAttTotals.total) * 100) : 0;
+  const journalsWithPhotoCount = recapJournals.filter((j) => Boolean(j.photo_file_id)).length;
+
   const exportGrades = async (format: 'print' | 'excel' | 'word' | 'pdf') => {
     setBusy(`grades-${format}`);
     setMessage(null);
+    setError(null);
     try {
       const res = await apiFetch<{ rows: GradeRow[] }>(`/grading/scores?class_id=${selectedClassId}`);
       const headers = ['NIS', 'Nama Siswa', 'T1', 'T2', 'T3', 'UH', 'UTS', 'N. Akhir', 'Predikat', 'Status'];
@@ -62,9 +282,25 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
       if (format === 'print') {
         printDocument({ title, subtitle, headers, rows, orientation: 'landscape', signer });
       } else if (format === 'excel') {
-        exportToExcel(`laporan_nilai_${className}.xlsx`, 'Nilai Siswa', [...headers, 'Deskripsi Rapor'], res.rows.map((g) => [
-          g.nis, g.student_name, g.f1, g.f2, g.f3, g.slm, g.sas, g.final_score, g.predicate, g.status, g.report_description,
-        ]), { title, subtitle });
+        exportToExcel(
+          `laporan_nilai_${className}.xlsx`,
+          'Nilai Siswa',
+          [...headers, 'Deskripsi Rapor'],
+          res.rows.map((g) => [
+            g.nis,
+            g.student_name,
+            g.f1,
+            g.f2,
+            g.f3,
+            g.slm,
+            g.sas,
+            g.final_score,
+            g.predicate,
+            g.status,
+            g.report_description,
+          ]),
+          { title, subtitle }
+        );
       } else if (format === 'word') {
         await exportToWord(
           `laporan_nilai_${className}.docx`,
@@ -76,21 +312,27 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
           signer
         );
       } else {
-        exportToPDF(`laporan_nilai_${className}.pdf`, title, subtitle, headers, rows, { orientation: 'landscape', signer });
+        await exportToPDF(`laporan_nilai_${className}.pdf`, title, subtitle, headers, rows, {
+          orientation: 'landscape',
+          signer,
+        });
       }
-      setMessage(format === 'print' ? `Jendela cetak Nilai ${className} dibuka.` : `Laporan Nilai ${className} berhasil diunduh.`);
+      setMessage(
+        format === 'print' ? `Jendela cetak Nilai ${className} dibuka.` : `Laporan Nilai ${className} berhasil diunduh.`
+      );
     } finally {
       setBusy(null);
     }
   };
 
-  const exportJournals = async (format: 'print' | 'excel' | 'word' | 'pdf') => {
+  const exportPeriodJournals = async (format: 'print' | 'excel' | 'word' | 'pdf') => {
     setBusy(`journal-${format}`);
     setMessage(null);
+    setError(null);
     try {
-      const res = await apiFetch<{ journals: TeachingJournal[] }>('/teaching/overview');
+      const target = filteredRecapJournals;
       const headers = ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Hadir', 'Absen', 'Status', 'Foto Dokumentasi'];
-      const rows = res.journals.map((j) => [
+      const rows = target.map((j) => [
         j.date,
         j.class_name,
         j.period_label,
@@ -100,13 +342,37 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
         j.status,
         j.photo_name || 'Tidak ada foto',
       ]);
-      const title = `Jurnal Mengajar — ${user.subject_name}`;
-      const subtitle = `Guru: ${user.name}`;
+      const title = `Rekap Jurnal Mengajar (${periodLabel}) — ${user.subject_name}`;
+      const subtitle = `Guru: ${user.name} · Kelas: ${recapClassName}`;
+      const notes = [
+        `Total Jurnal: ${target.length} pertemuan · Dokumentasi Foto: ${
+          target.filter((j) => Boolean(j.photo_file_id)).length
+        } foto`,
+        `Rekap Kehadiran Periode: Hadir ${periodAttTotals.hadir} · Sakit ${periodAttTotals.sakit} · Izin ${periodAttTotals.izin} · Alpa ${periodAttTotals.alpa} (${periodAttPct}% Hadir)`,
+      ];
+
       if (format === 'excel') {
-        exportToExcel('laporan_jurnal_mengajar.xlsx', 'Jurnal Mengajar', headers, rows, { title, subtitle });
+        exportToExcel(
+          `rekap_jurnal_${periodSlug}.xlsx`,
+          'Jurnal Mengajar',
+          ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Metode', 'Hadir', 'Absen', 'Status', 'Kendala', 'Foto Dokumentasi'],
+          target.map((j) => [
+            j.date,
+            j.class_name,
+            j.period_label,
+            j.topic,
+            j.method,
+            j.present_count,
+            j.absent_count,
+            j.status,
+            j.obstacles || '-',
+            j.photo_name || 'Tidak ada foto',
+          ]),
+          { title, subtitle }
+        );
       } else {
         const rowImages = await prepareEmbeddedImages(
-          res.journals.map((j) => ({ fileId: j.photo_file_id, caption: j.photo_name || undefined }))
+          target.map((j) => ({ fileId: j.photo_file_id, caption: j.photo_name || undefined }))
         );
         if (format === 'print') {
           printDocument({
@@ -114,30 +380,135 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
             subtitle,
             headers,
             rows,
+            notes,
             orientation: 'landscape',
             signer,
             rowImages,
           });
         } else if (format === 'word') {
           await exportToWord(
-            'laporan_jurnal_mengajar.docx',
+            `rekap_jurnal_${periodSlug}.docx`,
             title,
             subtitle,
             headers,
             rows,
-            undefined,
+            notes,
             signer,
             { rowImages }
           );
         } else {
-          await exportToPDF('laporan_jurnal_mengajar.pdf', title, subtitle, headers, rows, {
+          await exportToPDF(`rekap_jurnal_${periodSlug}.pdf`, title, subtitle, headers, rows, {
+            notes,
             orientation: 'landscape',
             signer,
             rowImages,
           });
         }
       }
-      setMessage(format === 'print' ? 'Jendela cetak Jurnal Mengajar dibuka.' : 'Laporan Jurnal Mengajar berhasil diunduh.');
+      setMessage(
+        format === 'print'
+          ? `Jendela cetak Rekap Jurnal ${periodLabel} dibuka.`
+          : `Rekap Jurnal ${periodLabel} berhasil diunduh.`
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const exportPeriodStudents = async (format: 'print' | 'excel' | 'word' | 'pdf') => {
+    setBusy(`att-students-${format}`);
+    setMessage(null);
+    setError(null);
+    try {
+      const target = filteredRecapStudents;
+      const headers = ['No', 'NIS', 'Nama Siswa', 'Kelas', 'L/P', 'Hadir', 'Sakit', 'Izin', 'Alpa', 'Total', '% Hadir'];
+      const rows = target.map((s, idx) => [
+        idx + 1,
+        s.nis,
+        s.name,
+        s.class_name,
+        s.gender,
+        s.hadir,
+        s.sakit,
+        s.izin,
+        s.alpa,
+        s.total,
+        s.total > 0 ? `${Math.round((s.hadir / s.total) * 100)}%` : '0%',
+      ]);
+      const title = `Rekap Kehadiran Siswa (${periodLabel}) — ${user.subject_name}`;
+      const subtitle = `Guru: ${user.name} · Filter: ${recapClassName}`;
+      const notes = [
+        `Total Kehadiran: Hadir ${periodAttTotals.hadir} · Sakit ${periodAttTotals.sakit} · Izin ${periodAttTotals.izin} · Alpa ${periodAttTotals.alpa} (${periodAttPct}% Hadir)`,
+      ];
+      if (format === 'print') {
+        printDocument({ title, subtitle, headers, rows, notes, orientation: 'landscape', signer });
+      } else if (format === 'excel') {
+        exportToExcel(`rekap_kehadiran_siswa_${periodSlug}.xlsx`, 'Kehadiran Siswa', headers, rows, {
+          title,
+          subtitle,
+        });
+      } else if (format === 'word') {
+        await exportToWord(
+          `rekap_kehadiran_siswa_${periodSlug}.docx`,
+          title,
+          subtitle,
+          headers,
+          rows,
+          notes,
+          signer
+        );
+      } else {
+        await exportToPDF(`rekap_kehadiran_siswa_${periodSlug}.pdf`, title, subtitle, headers, rows, {
+          notes,
+          orientation: 'landscape',
+          signer,
+        });
+      }
+      setMessage(
+        format === 'print'
+          ? `Jendela cetak Rekap Kehadiran Siswa ${periodLabel} dibuka.`
+          : `Rekap Kehadiran Siswa ${periodLabel} berhasil diunduh.`
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const exportPeriodDaily = async (format: 'print' | 'excel' | 'word' | 'pdf') => {
+    setBusy(`att-daily-${format}`);
+    setMessage(null);
+    setError(null);
+    try {
+      const target = filteredRecapDaily;
+      const headers = ['Tanggal', 'Kelas', 'Hadir', 'Izin', 'Sakit', 'Alpa', 'Total'];
+      const rows = target.map((r) => [
+        r.date,
+        r.class_name,
+        r.hadir,
+        r.izin,
+        r.sakit,
+        r.alpa,
+        r.hadir + r.izin + r.sakit + r.alpa,
+      ]);
+      const title = `Rekap Kehadiran Harian (${periodLabel}) — ${user.subject_name}`;
+      const subtitle = `Guru: ${user.name} · Filter: ${recapClassName}`;
+      if (format === 'print') {
+        printDocument({ title, subtitle, headers, rows, signer });
+      } else if (format === 'excel') {
+        exportToExcel(`rekap_kehadiran_harian_${periodSlug}.xlsx`, 'Kehadiran Harian', headers, rows, {
+          title,
+          subtitle,
+        });
+      } else if (format === 'word') {
+        await exportToWord(`rekap_kehadiran_harian_${periodSlug}.docx`, title, subtitle, headers, rows, undefined, signer);
+      } else {
+        await exportToPDF(`rekap_kehadiran_harian_${periodSlug}.pdf`, title, subtitle, headers, rows, { signer });
+      }
+      setMessage(
+        format === 'print'
+          ? `Jendela cetak Kehadiran Harian ${periodLabel} dibuka.`
+          : `Rekap Kehadiran Harian ${periodLabel} berhasil diunduh.`
+      );
     } finally {
       setBusy(null);
     }
@@ -146,6 +517,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
   const exportCurriculum = async (format: 'print' | 'excel' | 'word' | 'pdf') => {
     setBusy(`curr-${format}`);
     setMessage(null);
+    setError(null);
     try {
       const res = await apiFetch<{ curriculumDocs: CurriculumDoc[] }>('/planning/overview');
       const headers = ['Jenis', 'Kode', 'Kelas/Fase', 'Judul Perangkat', 'Status', 'Tenggat'];
@@ -155,7 +527,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
       if (format === 'print') printDocument({ title, subtitle, headers, rows, signer });
       else if (format === 'excel') exportToExcel('laporan_perangkat_ajar.xlsx', 'Perangkat Ajar', headers, rows, { title, subtitle });
       else if (format === 'word') await exportToWord('laporan_perangkat_ajar.docx', title, subtitle, headers, rows, undefined, signer);
-      else exportToPDF('laporan_perangkat_ajar.pdf', title, subtitle, headers, rows, { signer });
+      else await exportToPDF('laporan_perangkat_ajar.pdf', title, subtitle, headers, rows, { signer });
       setMessage(format === 'print' ? 'Jendela cetak Perangkat Ajar dibuka.' : 'Laporan Perangkat Ajar berhasil diunduh.');
     } finally {
       setBusy(null);
@@ -165,6 +537,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
   const exportDocuments = async (format: 'print' | 'excel' | 'word' | 'pdf') => {
     setBusy(`doc-${format}`);
     setMessage(null);
+    setError(null);
     try {
       const res = await apiFetch<{ documents: TeacherDocument[] }>('/documents');
       const headers = ['Kategori', 'Judul Dokumen', 'Tanggal', 'Status', 'Catatan'];
@@ -174,7 +547,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
       if (format === 'print') printDocument({ title, subtitle, headers, rows, signer });
       else if (format === 'excel') exportToExcel('laporan_dokumen_guru.xlsx', 'Dokumen Guru', headers, rows, { title, subtitle });
       else if (format === 'word') await exportToWord('laporan_dokumen_guru.docx', title, subtitle, headers, rows, undefined, signer);
-      else exportToPDF('laporan_dokumen_guru.pdf', title, subtitle, headers, rows, { signer });
+      else await exportToPDF('laporan_dokumen_guru.pdf', title, subtitle, headers, rows, { signer });
       setMessage(format === 'print' ? 'Jendela cetak Dokumen Guru dibuka.' : 'Rekap Dokumen Guru berhasil diunduh.');
     } finally {
       setBusy(null);
@@ -184,6 +557,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
   const exportLab = async (format: 'print' | 'excel' | 'word' | 'pdf') => {
     setBusy(`lab-${format}`);
     setMessage(null);
+    setError(null);
     try {
       const res = await apiFetch<{ inventory: LabInventoryItem[] }>('/lab/overview');
       const headers = ['Nama Alat/Bahan', 'Kategori', 'Jumlah', 'Satuan', 'Kondisi', 'Lokasi'];
@@ -193,7 +567,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
       if (format === 'print') printDocument({ title, subtitle, headers, rows, signer });
       else if (format === 'excel') exportToExcel('laporan_inventaris_lab.xlsx', 'Inventaris Lab', headers, rows, { title, subtitle });
       else if (format === 'word') await exportToWord('laporan_inventaris_lab.docx', title, subtitle, headers, rows, undefined, signer);
-      else exportToPDF('laporan_inventaris_lab.pdf', title, subtitle, headers, rows, { signer });
+      else await exportToPDF('laporan_inventaris_lab.pdf', title, subtitle, headers, rows, { signer });
       setMessage(format === 'print' ? 'Jendela cetak Inventaris Lab dibuka.' : 'Laporan Inventaris Laboratorium berhasil diunduh.');
     } finally {
       setBusy(null);
@@ -206,7 +580,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
         type="button"
         disabled={busy !== null}
         onClick={() => void onAction('print')}
-        className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
+        className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60"
       >
         <Printer className="w-4 h-4 text-slate-600 dark:text-slate-300" />
         <span>Cetak</span>
@@ -215,7 +589,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
         type="button"
         disabled={busy !== null}
         onClick={() => void onAction('excel')}
-        className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
+        className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60"
       >
         <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
         <span>Unduh Excel</span>
@@ -224,7 +598,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
         type="button"
         disabled={busy !== null}
         onClick={() => void onAction('word')}
-        className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
+        className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60"
       >
         <FileType2 className="w-4 h-4 text-blue-600" />
         <span>Unduh Word</span>
@@ -233,7 +607,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
         type="button"
         disabled={busy !== null}
         onClick={() => void onAction('pdf')}
-        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0D6EFD] text-white text-xs font-semibold flex items-center gap-1.5 hover:opacity-95"
+        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0D6EFD] text-white text-xs font-semibold flex items-center gap-1.5 hover:opacity-95 disabled:opacity-60"
       >
         <FileText className="w-4 h-4" />
         <span>Unduh PDF</span>
@@ -251,7 +625,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
           <div>
             <h1 className="font-display text-xl font-bold">Pusat Laporan Administrasi</h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Cetak dan unduh seluruh laporan pembelajaran {user.subject_name} dalam format Excel, Word, dan PDF
+              Cetak, pratinjau, dan unduh rekap jurnal, foto dokumentasi, kehadiran, nilai, dan perangkat {user.subject_name}
             </p>
           </div>
         </div>
@@ -271,12 +645,448 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
         </div>
       </div>
 
+      {error && (
+        <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300">
+          {error}
+        </div>
+      )}
       {message && (
         <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-sm text-emerald-800 dark:text-emerald-300">
           {message}
         </div>
       )}
 
+      {/* Rekap Data Jurnal & Kehadiran Per Bulan / Semester / Tahun */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0 mt-0.5">
+              <Calendar className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
+                Rekap Data Jurnal & Kehadiran ({periodLabel})
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Filter rekapitulasi jurnal mengajar beserta foto dokumentasi dan kehadiran siswa berdasarkan bulan, semester, atau tahun.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl w-fit">
+            {[
+              { id: 'month' as const, label: 'Per Bulan' },
+              { id: 'semester' as const, label: 'Per Semester' },
+              { id: 'year' as const, label: 'Per Tahun' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setPeriodMode(tab.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                  periodMode === tab.id
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Period & Class Controls */}
+        <div className="flex flex-wrap items-end gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+          {periodMode === 'month' && (
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1">Pilih Bulan</label>
+              <input
+                type="month"
+                value={recapMonth}
+                onChange={(e) => setRecapMonth(e.target.value)}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono"
+              />
+            </div>
+          )}
+
+          {periodMode === 'semester' && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">Semester</label>
+                <select
+                  value={recapSemester}
+                  onChange={(e) => setRecapSemester(e.target.value === 'Genap' ? 'Genap' : 'Ganjil')}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-medium"
+                >
+                  <option value="Ganjil">Semester Ganjil (Jul–Des)</option>
+                  <option value="Genap">Semester Genap (Jan–Jun)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">Tahun</label>
+                <select
+                  value={recapYear}
+                  onChange={(e) => setRecapYear(e.target.value)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono"
+                >
+                  {availableYears.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
+
+          {periodMode === 'year' && (
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1">Pilih Tahun</label>
+              <select
+                value={recapYear}
+                onChange={(e) => setRecapYear(e.target.value)}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono"
+              >
+                {availableYears.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-slate-500 mb-1">Filter Kelas</label>
+            <select
+              value={recapClassId}
+              onChange={(e) => setRecapClassId(Number(e.target.value))}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-medium"
+            >
+              <option value={0}>Semua Kelas</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex-1 min-w-[200px]">
+            <label className="block text-xs font-medium text-slate-500 mb-1">Cari Data</label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={recapSearch}
+                onChange={(e) => setRecapSearch(e.target.value)}
+                placeholder="Cari materi, nama siswa, NIS, atau kelas..."
+                className="w-full min-h-[38px] pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Summary KPI Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">
+            <p className="text-[11px] font-medium text-slate-500">Pertemuan Jurnal</p>
+            <p className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
+              {recapJournals.length}
+            </p>
+            <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1">
+              <Camera className="w-3 h-3 text-sky-600" />
+              <span>{journalsWithPhotoCount} jurnal dengan foto</span>
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">
+            <p className="text-[11px] font-medium text-slate-500">Total Kehadiran (Hadir)</p>
+            <p className="text-xl font-bold font-mono tabular-nums text-emerald-600 mt-1">
+              {periodAttTotals.hadir}
+            </p>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {periodAttTotals.total > 0 ? `${periodAttPct}% tingkat kehadiran` : 'Belum ada data presensi'}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">
+            <p className="text-[11px] font-medium text-slate-500">Sakit & Izin</p>
+            <p className="text-xl font-bold font-mono tabular-nums text-amber-600 mt-1">
+              {periodAttTotals.sakit + periodAttTotals.izin}
+            </p>
+            <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+              Sakit {periodAttTotals.sakit} · Izin {periodAttTotals.izin}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5">
+            <p className="text-[11px] font-medium text-slate-500">Alpa (Tanpa Keterangan)</p>
+            <p className="text-xl font-bold font-mono tabular-nums text-rose-600 mt-1">
+              {periodAttTotals.alpa}
+            </p>
+            <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+              {recapDaily.length} sesi pertemuan tercatat
+            </p>
+          </div>
+        </div>
+
+        {/* Section Tabs + Action Export */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl w-fit">
+            {[
+              { id: 'journals' as const, label: `Jurnal & Foto (${filteredRecapJournals.length})` },
+              { id: 'students' as const, label: `Kehadiran Per Siswa (${filteredRecapStudents.length})` },
+              { id: 'daily' as const, label: `Kehadiran Harian (${filteredRecapDaily.length})` },
+            ].map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setRecapSection(s.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                  recapSection === s.id
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+
+          {recapSection === 'journals' ? (
+            <ExportButtons
+              compact
+              onPrint={() => void exportPeriodJournals('print')}
+              onExcel={() => void exportPeriodJournals('excel')}
+              onWord={() => void exportPeriodJournals('word')}
+              onPdf={() => void exportPeriodJournals('pdf')}
+            />
+          ) : recapSection === 'students' ? (
+            <ExportButtons
+              compact
+              onPrint={() => void exportPeriodStudents('print')}
+              onExcel={() => void exportPeriodStudents('excel')}
+              onWord={() => void exportPeriodStudents('word')}
+              onPdf={() => void exportPeriodStudents('pdf')}
+            />
+          ) : (
+            <ExportButtons
+              compact
+              onPrint={() => void exportPeriodDaily('print')}
+              onExcel={() => void exportPeriodDaily('excel')}
+              onWord={() => void exportPeriodDaily('word')}
+              onPdf={() => void exportPeriodDaily('pdf')}
+            />
+          )}
+        </div>
+
+        {/* Table Content */}
+        {recapLoading ? (
+          <div className="h-44 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
+        ) : recapSection === 'journals' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-xs text-slate-500">
+                  <th className="py-2.5 pr-2 w-9">No</th>
+                  <th className="py-2.5 px-2">Tanggal</th>
+                  <th className="py-2.5 px-2">Kelas</th>
+                  <th className="py-2.5 px-2">Jam</th>
+                  <th className="py-2.5 px-2">Materi Pokok & Catatan</th>
+                  <th className="py-2.5 px-2 text-center">Hadir / Absen</th>
+                  <th className="py-2.5 px-2">Status</th>
+                  <th className="py-2.5 pl-2 text-center w-36">Foto Dokumentasi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredRecapJournals.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center text-xs text-slate-500">
+                      Belum ada jurnal mengajar pada {periodLabel} ({recapClassName}).
+                    </td>
+                  </tr>
+                ) : (
+                  filteredRecapJournals.map((j, idx) => (
+                    <tr key={j.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 align-middle">
+                      <td className="py-3 pr-2 font-mono tabular-nums text-xs text-slate-500">{idx + 1}</td>
+                      <td className="py-3 px-2 font-mono tabular-nums text-xs whitespace-nowrap">{j.date}</td>
+                      <td className="py-3 px-2 font-medium whitespace-nowrap">{j.class_name}</td>
+                      <td className="py-3 px-2 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        {j.period_label}
+                      </td>
+                      <td className="py-3 px-2 min-w-[200px]">
+                        <p className="font-medium text-slate-900 dark:text-slate-100">{j.topic}</p>
+                        {j.method && (
+                          <p className="text-[11px] text-slate-500 mt-0.5">Metode: {j.method}</p>
+                        )}
+                        {j.obstacles && (
+                          <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
+                            Kendala: {j.obstacles}
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3 px-2 text-center font-mono tabular-nums text-xs whitespace-nowrap">
+                        <span className="text-emerald-600 font-semibold">{j.present_count} H</span>
+                        <span className="text-slate-400 mx-1">/</span>
+                        <span className="text-rose-600 font-semibold">{j.absent_count} TH</span>
+                      </td>
+                      <td className="py-3 px-2 whitespace-nowrap">
+                        <span
+                          className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md ${
+                            j.status === 'Terlaksana'
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                          }`}
+                        >
+                          {j.status}
+                        </span>
+                      </td>
+                      <td className="py-3 pl-2 text-center">
+                        {j.photo_file_id ? (
+                          <ReportJournalPhotoThumb
+                            fileId={j.photo_file_id}
+                            fileName={j.photo_name || 'Dokumentasi.jpg'}
+                            topic={j.topic}
+                            onZoom={setLightboxPhoto}
+                          />
+                        ) : (
+                          <span className="text-[11px] text-slate-400 italic">Tidak ada foto</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : recapSection === 'students' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-xs text-slate-500">
+                  <th className="py-2.5 pr-2 w-9">No</th>
+                  <th className="py-2.5 px-2">NIS</th>
+                  <th className="py-2.5 px-2">Nama Siswa</th>
+                  <th className="py-2.5 px-2">Kelas</th>
+                  <th className="py-2.5 px-2 text-center">L/P</th>
+                  <th className="py-2.5 px-2 text-right text-emerald-700 dark:text-emerald-400">Hadir</th>
+                  <th className="py-2.5 px-2 text-right text-amber-700 dark:text-amber-400">Sakit</th>
+                  <th className="py-2.5 px-2 text-right text-sky-700 dark:text-sky-400">Izin</th>
+                  <th className="py-2.5 px-2 text-right text-rose-700 dark:text-rose-400">Alpa</th>
+                  <th className="py-2.5 px-2 text-right">Total</th>
+                  <th className="py-2.5 pl-2 text-right">% Hadir</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredRecapStudents.length === 0 ? (
+                  <tr>
+                    <td colSpan={11} className="py-8 text-center text-xs text-slate-500">
+                      Belum ada data kehadiran siswa pada {periodLabel} ({recapClassName}).
+                    </td>
+                  </tr>
+                ) : (
+                  filteredRecapStudents.map((s, idx) => {
+                    const pct = s.total > 0 ? Math.round((s.hadir / s.total) * 100) : 0;
+                    return (
+                      <tr key={`${s.class_id}_${s.student_id}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 pr-2 font-mono tabular-nums text-xs text-slate-500">{idx + 1}</td>
+                        <td className="py-2.5 px-2 font-mono tabular-nums text-xs text-slate-600 dark:text-slate-400">
+                          {s.nis}
+                        </td>
+                        <td className="py-2.5 px-2 font-medium text-slate-900 dark:text-slate-100">{s.name}</td>
+                        <td className="py-2.5 px-2 text-xs text-slate-600 dark:text-slate-400">{s.class_name}</td>
+                        <td className="py-2.5 px-2 text-center text-xs">{s.gender}</td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums font-semibold text-emerald-600">
+                          {s.hadir}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums font-semibold text-amber-600">
+                          {s.sakit}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums font-semibold text-sky-600">
+                          {s.izin}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums font-semibold text-rose-600">
+                          {s.alpa}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums">{s.total}</td>
+                        <td className="py-2.5 pl-2 text-right font-mono tabular-nums text-xs font-semibold">
+                          {s.total > 0 ? `${pct}%` : '-'}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+              {filteredRecapStudents.length > 0 && (
+                <tfoot>
+                  <tr className="border-t-2 border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 font-semibold text-xs">
+                    <td colSpan={5} className="py-2.5 pr-2 text-slate-700 dark:text-slate-300">
+                      Total Periode ({periodLabel})
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono tabular-nums text-emerald-600">
+                      {periodAttTotals.hadir}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono tabular-nums text-amber-600">
+                      {periodAttTotals.sakit}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono tabular-nums text-sky-600">
+                      {periodAttTotals.izin}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono tabular-nums text-rose-600">
+                      {periodAttTotals.alpa}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-mono tabular-nums">
+                      {periodAttTotals.total}
+                    </td>
+                    <td className="py-2.5 pl-2 text-right font-mono tabular-nums">
+                      {periodAttTotals.total > 0 ? `${periodAttPct}%` : '-'}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-xs text-slate-500">
+                  <th className="py-2.5 pr-3">Tanggal</th>
+                  <th className="py-2.5 px-3">Kelas</th>
+                  <th className="py-2.5 px-2 text-right">Hadir</th>
+                  <th className="py-2.5 px-2 text-right">Izin</th>
+                  <th className="py-2.5 px-2 text-right">Sakit</th>
+                  <th className="py-2.5 px-2 text-right">Alpa</th>
+                  <th className="py-2.5 pl-2 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredRecapDaily.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-xs text-slate-500">
+                      Belum ada riwayat presensi harian pada {periodLabel} ({recapClassName}).
+                    </td>
+                  </tr>
+                ) : (
+                  filteredRecapDaily.map((r) => (
+                    <tr key={`${r.class_id}|${r.date}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="py-2.5 pr-3 font-mono tabular-nums">{r.date}</td>
+                      <td className="py-2.5 px-3 font-medium">{r.class_name}</td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-emerald-600">{r.hadir}</td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-sky-600">{r.izin}</td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-amber-600">{r.sakit}</td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-rose-600">{r.alpa}</td>
+                      <td className="py-2.5 pl-2 text-right font-mono tabular-nums font-medium">
+                        {r.hadir + r.izin + r.sakit + r.alpa}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Quick Export Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {/* Card 1: Rekap Nilai & Rapor */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
@@ -292,12 +1102,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
         {/* Card 2: Jurnal Mengajar */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
           <div>
-            <h3 className="font-display font-semibold text-base">Laporan Jurnal Mengajar & Kehadiran</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-display font-semibold text-base">Laporan Jurnal Mengajar & Foto</h3>
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-sky-300">
+                {periodLabel}
+              </span>
+            </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Rekap catatan tatap muka, materi pokok, jumlah siswa hadir, kendala kelas, beserta foto dokumentasi pembelajaran.
+              Ekspor cepat catatan tatap muka, materi pokok, kehadiran, dan foto dokumentasi lanskap sesuai filter periode aktif.
             </p>
           </div>
-          {renderCardActions(exportJournals)}
+          {renderCardActions(exportPeriodJournals)}
         </div>
 
         {/* Card 3: Perangkat Perencanaan */}
@@ -335,6 +1150,53 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
           </div>
         )}
       </div>
+
+      {/* Lightbox Modal untuk Foto Jurnal */}
+      {lightboxPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setLightboxPhoto(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {lightboxPhoto.title}
+                </p>
+                <p className="text-xs text-slate-500 truncate">{lightboxPhoto.fileName}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void downloadProtectedFile(lightboxPhoto.fileId, lightboxPhoto.fileName)}
+                  className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Unduh</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxPhoto(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  aria-label="Tutup foto"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            <div className="bg-slate-100 dark:bg-slate-950 p-4 flex items-center justify-center">
+              <img
+                src={lightboxPhoto.url}
+                alt={lightboxPhoto.title}
+                className="max-h-[75vh] w-auto rounded-lg object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
