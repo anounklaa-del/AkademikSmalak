@@ -21,6 +21,7 @@ import type {
   ClassItem,
   LearningMaterial,
   Student,
+  StudentAttendanceRecap,
   TeachingJournal,
   TeachingSchedule,
   User,
@@ -120,6 +121,8 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
   const [recaps, setRecaps] = useState<
     Array<{ date: string; class_id: number; class_name: string; hadir: number; izin: number; sakit: number; alpa: number }>
   >([]);
+  const [studentRecaps, setStudentRecaps] = useState<StudentAttendanceRecap[]>([]);
+  const [studentRecapSearch, setStudentRecapSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -188,12 +191,14 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
         attitudes: AttitudeNote[];
         materials: LearningMaterial[];
         attendanceRecaps: typeof recaps;
+        studentAttendanceRecaps?: StudentAttendanceRecap[];
       }>('/teaching/overview');
       setSchedules(res.schedules);
       setJournals(res.journals);
       setAttitudes(res.attitudes);
       setMaterials(res.materials);
       setRecaps(res.attendanceRecaps);
+      setStudentRecaps(res.studentAttendanceRecaps || []);
       setError(null);
     } catch (err) {
       if (!silent) setError(err instanceof Error ? err.message : 'Gagal memuat data pelaksanaan.');
@@ -417,6 +422,25 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
   );
 
   const selectedClassName = classes.find((c) => c.id === selectedClassId)?.name || 'Kelas';
+  const classStudentRecaps = studentRecaps.filter((s) => s.class_id === selectedClassId);
+  const studentRecapById = new Map<number, StudentAttendanceRecap>(
+    classStudentRecaps.map((s) => [s.student_id, s])
+  );
+  const filteredClassStudentRecaps = classStudentRecaps.filter((s) => {
+    const q = studentRecapSearch.trim().toLowerCase();
+    if (!q) return true;
+    return s.name.toLowerCase().includes(q) || s.nis.toLowerCase().includes(q);
+  });
+  const classCumulativeTotals = classStudentRecaps.reduce(
+    (acc, s) => ({
+      hadir: acc.hadir + s.hadir,
+      izin: acc.izin + s.izin,
+      sakit: acc.sakit + s.sakit,
+      alpa: acc.alpa + s.alpa,
+      total: acc.total + s.total,
+    }),
+    { hadir: 0, izin: 0, sakit: 0, alpa: 0, total: 0 }
+  );
   const teachingSigner = {
     role: `Guru ${user.subject_name || 'Mata Pelajaran'}`,
     name: user.name,
@@ -570,45 +594,271 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
             </div>
 
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {attRows.map((row) => (
-                <div
-                  key={row.student_id}
-                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div>
-                    <p className="font-medium text-sm text-slate-900 dark:text-slate-100">{row.name}</p>
-                    <p className="text-xs font-mono text-slate-500">
-                      NIS {row.nis} · {row.gender === 'L' ? 'Laki-laki' : 'Perempuan'}
-                    </p>
+              {attRows.map((row) => {
+                const sr = studentRecapById.get(row.student_id);
+                return (
+                  <div
+                    key={row.student_id}
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="font-medium text-sm text-slate-900 dark:text-slate-100">{row.name}</p>
+                      <p className="text-xs font-mono text-slate-500">
+                        NIS {row.nis} · {row.gender === 'L' ? 'Laki-laki' : 'Perempuan'}
+                      </p>
+                      {sr && (
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          <span className="font-sans font-medium text-slate-500 dark:text-slate-400">Akumulasi:</span>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Hadir {sr.hadir}</span>
+                          <span className="text-amber-600 dark:text-amber-400 font-semibold">Sakit {sr.sakit}</span>
+                          <span className="text-sky-600 dark:text-sky-400 font-semibold">Izin {sr.izin}</span>
+                          <span className="text-rose-600 dark:text-rose-400 font-semibold">Alpa {sr.alpa}</span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(['H', 'I', 'S', 'A'] as const).map((code) => {
+                        const active = row.status === code;
+                        const label = code === 'H' ? 'Hadir' : code === 'I' ? 'Izin' : code === 'S' ? 'Sakit' : 'Alpa';
+                        return (
+                          <button
+                            key={code}
+                            type="button"
+                            onClick={() => setStudentStatus(row.student_id, code)}
+                            className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                              active
+                                ? code === 'H'
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : code === 'I'
+                                  ? 'bg-sky-600 text-white border-sky-600'
+                                  : code === 'S'
+                                  ? 'bg-amber-600 text-white border-amber-600'
+                                  : 'bg-rose-600 text-white border-rose-600'
+                                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {(['H', 'I', 'S', 'A'] as const).map((code) => {
-                      const active = row.status === code;
-                      const label = code === 'H' ? 'Hadir' : code === 'I' ? 'Izin' : code === 'S' ? 'Sakit' : 'Alpa';
-                      return (
-                        <button
-                          key={code}
-                          type="button"
-                          onClick={() => setStudentStatus(row.student_id, code)}
-                          className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-                            active
-                              ? code === 'H'
-                                ? 'bg-emerald-600 text-white border-emerald-600'
-                                : code === 'I'
-                                ? 'bg-sky-600 text-white border-sky-600'
-                                : code === 'S'
-                                ? 'bg-amber-600 text-white border-amber-600'
-                                : 'bg-rose-600 text-white border-rose-600'
-                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Cumulative Per-Student Attendance Recap */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display font-semibold text-base">
+                  Rekap Kehadiran Per Siswa — {selectedClassName}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Akumulasi jumlah Hadir, Sakit, Izin, dan Alpa tiap siswa dari seluruh pertemuan yang tersimpan.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={studentRecapSearch}
+                    onChange={(e) => setStudentRecapSearch(e.target.value)}
+                    placeholder="Cari nama / NIS..."
+                    className="min-h-[36px] pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs w-48"
+                  />
                 </div>
-              ))}
+                <ExportButtons
+                  compact
+                  onPrint={() =>
+                    printDocument({
+                      title: `Rekap Kehadiran Per Siswa — ${selectedClassName}`,
+                      subtitle: `Mata Pelajaran: ${user.subject_name} · Guru: ${user.name}`,
+                      headers: ['No', 'NIS', 'Nama Siswa', 'L/P', 'Hadir', 'Sakit', 'Izin', 'Alpa', 'Total', '% Hadir'],
+                      rows: filteredClassStudentRecaps.map((s, idx) => [
+                        idx + 1,
+                        s.nis,
+                        s.name,
+                        s.gender,
+                        s.hadir,
+                        s.sakit,
+                        s.izin,
+                        s.alpa,
+                        s.total,
+                        s.total > 0 ? `${Math.round((s.hadir / s.total) * 100)}%` : '0%',
+                      ]),
+                      notes: [
+                        `Total Akumulasi Kelas: Hadir ${classCumulativeTotals.hadir} · Sakit ${classCumulativeTotals.sakit} · Izin ${classCumulativeTotals.izin} · Alpa ${classCumulativeTotals.alpa}`,
+                      ],
+                      signer: teachingSigner,
+                    })
+                  }
+                  onExcel={() =>
+                    exportToExcel(
+                      `rekap_kehadiran_persiswa_${selectedClassName}.xlsx`,
+                      'Rekap Per Siswa',
+                      ['No', 'NIS', 'Nama Siswa', 'L/P', 'Hadir', 'Sakit', 'Izin', 'Alpa', 'Total', '% Hadir'],
+                      filteredClassStudentRecaps.map((s, idx) => [
+                        idx + 1,
+                        s.nis,
+                        s.name,
+                        s.gender,
+                        s.hadir,
+                        s.sakit,
+                        s.izin,
+                        s.alpa,
+                        s.total,
+                        s.total > 0 ? `${Math.round((s.hadir / s.total) * 100)}%` : '0%',
+                      ]),
+                      {
+                        title: `Rekap Kehadiran Per Siswa — ${selectedClassName}`,
+                        subtitle: `Guru: ${user.name} · ${user.subject_name}`,
+                      }
+                    )
+                  }
+                  onWord={() =>
+                    void exportToWord(
+                      `rekap_kehadiran_persiswa_${selectedClassName}.docx`,
+                      `Rekap Kehadiran Per Siswa — ${selectedClassName}`,
+                      `Guru: ${user.name} · ${user.subject_name}`,
+                      ['No', 'NIS', 'Nama Siswa', 'L/P', 'Hadir', 'Sakit', 'Izin', 'Alpa', 'Total', '% Hadir'],
+                      filteredClassStudentRecaps.map((s, idx) => [
+                        idx + 1,
+                        s.nis,
+                        s.name,
+                        s.gender,
+                        s.hadir,
+                        s.sakit,
+                        s.izin,
+                        s.alpa,
+                        s.total,
+                        s.total > 0 ? `${Math.round((s.hadir / s.total) * 100)}%` : '0%',
+                      ]),
+                      [
+                        `Total Akumulasi Kelas: Hadir ${classCumulativeTotals.hadir}, Sakit ${classCumulativeTotals.sakit}, Izin ${classCumulativeTotals.izin}, Alpa ${classCumulativeTotals.alpa}`,
+                      ],
+                      teachingSigner
+                    )
+                  }
+                  onPdf={() =>
+                    exportToPDF(
+                      `rekap_kehadiran_persiswa_${selectedClassName}.pdf`,
+                      `Rekap Kehadiran Per Siswa — ${selectedClassName}`,
+                      `Guru: ${user.name} · ${user.subject_name}`,
+                      ['No', 'NIS', 'Nama Siswa', 'L/P', 'Hadir', 'Sakit', 'Izin', 'Alpa', 'Total', '% Hadir'],
+                      filteredClassStudentRecaps.map((s, idx) => [
+                        idx + 1,
+                        s.nis,
+                        s.name,
+                        s.gender,
+                        s.hadir,
+                        s.sakit,
+                        s.izin,
+                        s.alpa,
+                        s.total,
+                        s.total > 0 ? `${Math.round((s.hadir / s.total) * 100)}%` : '0%',
+                      ]),
+                      {
+                        notes: [
+                          `Total Akumulasi Kelas: Hadir ${classCumulativeTotals.hadir} · Sakit ${classCumulativeTotals.sakit} · Izin ${classCumulativeTotals.izin} · Alpa ${classCumulativeTotals.alpa}`,
+                        ],
+                        signer: teachingSigner,
+                      }
+                    )
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-xs text-slate-500">
+                    <th className="py-2 pr-2 w-10">No</th>
+                    <th className="py-2 px-2">NIS</th>
+                    <th className="py-2 px-2">Nama Siswa</th>
+                    <th className="py-2 px-2 text-center">L/P</th>
+                    <th className="py-2 px-2 text-right text-emerald-700 dark:text-emerald-400">Hadir</th>
+                    <th className="py-2 px-2 text-right text-amber-700 dark:text-amber-400">Sakit</th>
+                    <th className="py-2 px-2 text-right text-sky-700 dark:text-sky-400">Izin</th>
+                    <th className="py-2 px-2 text-right text-rose-700 dark:text-rose-400">Alpa</th>
+                    <th className="py-2 px-2 text-right">Total</th>
+                    <th className="py-2 pl-2 text-right">% Hadir</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredClassStudentRecaps.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-6 text-center text-xs text-slate-500">
+                        Belum ada data siswa atau catatan presensi pada kelas ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredClassStudentRecaps.map((s, idx) => {
+                      const pct = s.total > 0 ? Math.round((s.hadir / s.total) * 100) : 0;
+                      return (
+                        <tr key={s.student_id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="py-2.5 pr-2 font-mono tabular-nums text-xs text-slate-500">{idx + 1}</td>
+                          <td className="py-2.5 px-2 font-mono tabular-nums text-xs text-slate-600 dark:text-slate-400">
+                            {s.nis}
+                          </td>
+                          <td className="py-2.5 px-2 font-medium text-slate-900 dark:text-slate-100">{s.name}</td>
+                          <td className="py-2.5 px-2 text-center text-xs">{s.gender}</td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums font-semibold text-emerald-600">
+                            {s.hadir}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums font-semibold text-amber-600">
+                            {s.sakit}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums font-semibold text-sky-600">
+                            {s.izin}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums font-semibold text-rose-600">
+                            {s.alpa}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                            {s.total}
+                          </td>
+                          <td className="py-2.5 pl-2 text-right font-mono tabular-nums text-xs font-semibold">
+                            {s.total > 0 ? `${pct}%` : '-'}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+                {filteredClassStudentRecaps.length > 0 && (
+                  <tfoot>
+                    <tr className="border-t-2 border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 font-semibold text-xs">
+                      <td colSpan={4} className="py-2.5 pr-2 text-slate-700 dark:text-slate-300">
+                        Total Akumulasi ({selectedClassName})
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-emerald-600">
+                        {classCumulativeTotals.hadir}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-amber-600">
+                        {classCumulativeTotals.sakit}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-sky-600">
+                        {classCumulativeTotals.izin}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums text-rose-600">
+                        {classCumulativeTotals.alpa}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono tabular-nums">
+                        {classCumulativeTotals.total}
+                      </td>
+                      <td className="py-2.5 pl-2 text-right font-mono tabular-nums">
+                        {classCumulativeTotals.total > 0
+                          ? `${Math.round((classCumulativeTotals.hadir / classCumulativeTotals.total) * 100)}%`
+                          : '-'}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
             </div>
           </div>
 

@@ -60,6 +60,7 @@ import type {
   QuestionItem,
   RubricItem,
   Student,
+  StudentAttendanceRecap,
   Subject,
   TeacherDocument,
   TeachingJournal,
@@ -1689,13 +1690,14 @@ export async function firebaseApiFetch<T = unknown>(
   // -----------------------------------------------------------------------
   if (pathname === '/teaching/overview' && method === 'GET') {
     const ctx = await requireSession('guru');
-    const [schSnap, jrnSnap, attNoteSnap, matSnap, attSnap, fileMap] = await Promise.all([
+    const [schSnap, jrnSnap, attNoteSnap, matSnap, attSnap, fileMap, allStudents] = await Promise.all([
       getTeacherOwnedDocs('teachingSchedules', ctx.uid),
       getTeacherOwnedDocs('teachingJournals', ctx.uid),
       getTeacherOwnedDocs('attitudeNotes', ctx.uid),
       getTeacherOwnedDocs('learningMaterials', ctx.uid),
       getTeacherOwnedDocs('attendances', ctx.uid),
       getFileNameMap(ctx.uid),
+      getTeacherClassStudents(ctx),
     ]);
 
     const classNameById = new Map(ctx.classes.map((c) => [c.id, c.name]));
@@ -1786,9 +1788,12 @@ export async function firebaseApiFetch<T = unknown>(
       string,
       { date: string; class_id: number; class_name: string; hadir: number; izin: number; sakit: number; alpa: number }
     >();
+    const studentCountMap = new Map<string, { hadir: number; izin: number; sakit: number; alpa: number }>();
+
     for (const d of attSnap.docs) {
       const a = d.data();
       const cid = Number(a.classId || 0);
+      const sid = Number(a.studentId || 0);
       const date = String(a.date || '');
       const key = `${date}|${cid}`;
       const existing = recapMap.get(key) || {
@@ -1805,12 +1810,45 @@ export async function firebaseApiFetch<T = unknown>(
       else if (a.status === 'S') existing.sakit++;
       else if (a.status === 'A') existing.alpa++;
       recapMap.set(key, existing);
+
+      const sKey = `${cid}|${sid}`;
+      const sExisting = studentCountMap.get(sKey) || { hadir: 0, izin: 0, sakit: 0, alpa: 0 };
+      if (a.status === 'H') sExisting.hadir++;
+      else if (a.status === 'I') sExisting.izin++;
+      else if (a.status === 'S') sExisting.sakit++;
+      else if (a.status === 'A') sExisting.alpa++;
+      studentCountMap.set(sKey, sExisting);
     }
     const attendanceRecaps = Array.from(recapMap.values())
       .sort((a, b) => b.date.localeCompare(a.date))
       .slice(0, 30);
 
-    return { schedules, journals, attitudes, materials, attendanceRecaps } as T;
+    const studentAttendanceRecaps: StudentAttendanceRecap[] = allStudents
+      .map((s) => {
+        const c = studentCountMap.get(`${s.class_id}|${s.id}`) || {
+          hadir: 0,
+          izin: 0,
+          sakit: 0,
+          alpa: 0,
+        };
+        const total = c.hadir + c.izin + c.sakit + c.alpa;
+        return {
+          student_id: s.id,
+          nis: s.nis,
+          name: s.name,
+          gender: s.gender,
+          class_id: s.class_id,
+          class_name: classNameById.get(s.class_id) || s.class_name || '-',
+          hadir: c.hadir,
+          izin: c.izin,
+          sakit: c.sakit,
+          alpa: c.alpa,
+          total,
+        };
+      })
+      .sort((a, b) => a.class_name.localeCompare(b.class_name) || a.name.localeCompare(b.name));
+
+    return { schedules, journals, attitudes, materials, attendanceRecaps, studentAttendanceRecaps } as T;
   }
 
   if (pathname === '/teaching/schedules' && method === 'POST') {

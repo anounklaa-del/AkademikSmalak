@@ -180,6 +180,20 @@ export interface AttendanceRow {
   is_recorded: number;
 }
 
+export interface StudentAttendanceRecap {
+  student_id: number;
+  nis: string;
+  name: string;
+  gender: 'L' | 'P';
+  class_id: number;
+  class_name: string;
+  hadir: number;
+  izin: number;
+  sakit: number;
+  alpa: number;
+  total: number;
+}
+
 export interface AttitudeNote {
   id: number;
   class_id: number;
