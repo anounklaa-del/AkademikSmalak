@@ -107,12 +107,15 @@ async function normalizeImageForExport(
       el.src = srcUrl;
     });
 
-    const natW = img.naturalWidth || 400;
+    const natW = img.naturalWidth || 480;
     const natH = img.naturalHeight || 300;
-    const maxDim = 640;
-    const scale = Math.min(1, maxDim / Math.max(natW, natH));
-    const targetW = Math.max(1, Math.round(natW * scale));
-    const targetH = Math.max(1, Math.round(natH * scale));
+    const targetW = 480;
+    const targetH = 300; // Landscape 16:10 frame matching report table cells
+    const scale = Math.max(targetW / natW, targetH / natH);
+    const drawW = natW * scale;
+    const drawH = natH * scale;
+    const offsetX = (targetW - drawW) / 2;
+    const offsetY = (targetH - drawH) / 2;
 
     const canvas = document.createElement('canvas');
     canvas.width = targetW;
@@ -121,9 +124,9 @@ async function normalizeImageForExport(
     if (!ctx) return null;
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, targetW, targetH);
-    ctx.drawImage(img, 0, 0, targetW, targetH);
+    ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
 
-    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.84);
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.85);
     const jpegBase64 = jpegDataUrl.split(',')[1] || '';
     if (!jpegBase64) return null;
 
@@ -323,7 +326,7 @@ export async function exportToPDF(
     columnStyles: rowImages
       ? {
           [imgColIndex]: {
-            cellWidth: 34,
+            cellWidth: 46,
             halign: 'center',
             valign: 'middle',
           },
@@ -334,16 +337,17 @@ export async function exportToPDF(
       const img = rowImages[data.row.index];
       if (img) {
         data.cell.text = [''];
-        data.cell.styles.minCellHeight = 26;
+        data.cell.styles.cellPadding = 1.5;
+        data.cell.styles.minCellHeight = 30;
       }
     },
     didDrawCell: (data) => {
       if (!rowImages || data.section !== 'body' || data.column.index !== imgColIndex) return;
       const img = rowImages[data.row.index];
       if (!img) return;
-      const pad = 2;
-      const availW = Math.max(6, data.cell.width - pad * 2);
-      const availH = Math.max(6, data.cell.height - pad * 2);
+      const pad = 1.5;
+      const availW = Math.max(10, data.cell.width - pad * 2);
+      const availH = Math.max(8, data.cell.height - pad * 2);
       const ratio = Math.min(availW / img.width, availH / img.height);
       const drawW = img.width * ratio;
       const drawH = img.height * ratio;
@@ -413,13 +417,15 @@ export async function exportToWord(
   const headerRow = new TableRow({
     tableHeader: true,
     children: headers.map(
-      (h) =>
+      (h, cIdx) =>
         new TableCell({
           borders: { top: border, bottom: border, left: border, right: border },
           margins: cellMargins,
+          width: rowImages && cIdx === imgColIndex ? { size: 2400, type: WidthType.DXA } : undefined,
           shading: { type: ShadingType.CLEAR, color: 'auto', fill: '0B4EA6' },
           children: [
             new Paragraph({
+              alignment: rowImages && cIdx === imgColIndex ? AlignmentType.CENTER : AlignmentType.LEFT,
               children: [new TextRun({ text: h, bold: true, size: 20, color: 'FFFFFF' })],
             }),
           ],
@@ -433,12 +439,12 @@ export async function exportToWord(
         children: r.map((cell, cIdx) => {
           const embeddedImg = rowImages && cIdx === imgColIndex ? rowImages[rIdx] : null;
           if (embeddedImg) {
-            const ratio = Math.min(110 / embeddedImg.width, 78 / embeddedImg.height);
-            const drawW = Math.max(24, Math.round(embeddedImg.width * ratio));
-            const drawH = Math.max(18, Math.round(embeddedImg.height * ratio));
+            const drawW = 144;
+            const drawH = 90;
             return new TableCell({
               borders: { top: border, bottom: border, left: border, right: border },
-              margins: cellMargins,
+              margins: { top: 60, bottom: 60, left: 60, right: 60 },
+              width: { size: 2400, type: WidthType.DXA },
               shading:
                 rIdx % 2 === 1
                   ? { type: ShadingType.CLEAR, color: 'auto', fill: 'F8FAFC' }
@@ -663,13 +669,15 @@ export function printDocument(params: PrintDocumentParams): void {
 
     const thead = document.createElement('thead');
     const trHead = document.createElement('tr');
-    for (const h of headers) {
+    headers.forEach((h, cIdx) => {
       const th = document.createElement('th');
       th.textContent = h;
       th.style.cssText =
-        'background: #0B4EA6; color: #FFFFFF; font-weight: 600; text-align: left; padding: 7px 8px; border: 1px solid #0B4EA6;';
+        rowImages && cIdx === imgColIndex
+          ? 'background: #0B4EA6; color: #FFFFFF; font-weight: 600; text-align: center; padding: 7px 8px; border: 1px solid #0B4EA6; width: 158px;'
+          : 'background: #0B4EA6; color: #FFFFFF; font-weight: 600; text-align: left; padding: 7px 8px; border: 1px solid #0B4EA6;';
       trHead.appendChild(th);
-    }
+    });
     thead.appendChild(trHead);
     table.appendChild(thead);
 
@@ -679,17 +687,19 @@ export function printDocument(params: PrintDocumentParams): void {
       if (idx % 2 === 1) tr.style.backgroundColor = '#F8FAFC';
       row.forEach((cell, cIdx) => {
         const td = document.createElement('td');
-        td.style.cssText =
-          'padding: 6px 8px; border: 1px solid #CBD5E1; color: #0F172A; vertical-align: top; word-break: break-word;';
         const embeddedImg = rowImages && cIdx === imgColIndex ? rowImages[idx] : null;
         if (embeddedImg) {
+          td.style.cssText =
+            'padding: 4px; border: 1px solid #CBD5E1; color: #0F172A; vertical-align: middle; width: 158px; text-align: center;';
           const thumb = document.createElement('img');
           thumb.src = embeddedImg.dataUrl;
           thumb.alt = embeddedImg.caption || 'Foto Dokumentasi';
           thumb.style.cssText =
-            'width: 108px; max-height: 80px; object-fit: cover; border-radius: 4px; border: 1px solid #CBD5E1; display: block; margin: 0 auto;';
+            'width: 150px; height: 94px; object-fit: cover; border-radius: 3px; display: block; margin: 0 auto;';
           td.appendChild(thumb);
         } else {
+          td.style.cssText =
+            'padding: 6px 8px; border: 1px solid #CBD5E1; color: #0F172A; vertical-align: top; word-break: break-word;';
           td.textContent = String(cell ?? '');
         }
         tr.appendChild(td);
