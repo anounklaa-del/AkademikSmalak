@@ -973,6 +973,20 @@ export async function fetchFilePreviewUrlFromFirestore(fileId: number): Promise<
   return URL.createObjectURL(blob);
 }
 
+export async function fetchFileDataFromFirestore(fileId: number): Promise<{
+  dataBase64: string;
+  mimeType: string;
+  originalName: string;
+}> {
+  const ctx = await requireSession();
+  const data = await fetchFileDocByNumericId(fileId, ctx);
+  return {
+    dataBase64: String(data.dataBase64 || ''),
+    mimeType: String(data.mimeType || 'image/jpeg'),
+    originalName: String(data.originalName || `berkas-${fileId}`),
+  };
+}
+
 // =========================================================================
 // ADMIN EMAIL ACCESS SYNCHRONIZATION
 // =========================================================================
@@ -2004,6 +2018,50 @@ export async function firebaseApiFetch<T = unknown>(
     }
 
     return { ok: true, count: records.length } as T;
+  }
+
+  if (pathname === '/teaching/attendance' && method === 'DELETE') {
+    const ctx = await requireSession('guru');
+    const classId = Number(searchParams.get('class_id') || 0);
+    const date = asCleanStr(searchParams.get('date'), 20);
+    const studentIdParam = searchParams.get('student_id');
+    const studentId = studentIdParam ? Number(studentIdParam) : 0;
+
+    if (!classId || !date) {
+      throw new Error('Kelas dan tanggal presensi wajib diisi.');
+    }
+    if (!teacherOwnsClass(ctx, classId)) {
+      throw new Error('Akses ditolak. Kelas tersebut bukan kelas Anda.');
+    }
+
+    const attSnap = await getTeacherOwnedDocs('attendances', ctx.uid);
+    const targetRefs = attSnap.docs
+      .filter((d) => {
+        const a = d.data();
+        if (Number(a.classId) !== classId || String(a.date) !== date) return false;
+        if (studentId && Number(a.studentId) !== studentId) return false;
+        return true;
+      })
+      .map((d) => d.ref);
+
+    if (targetRefs.length === 0) {
+      throw new Error('Data presensi tidak ditemukan untuk kelas dan tanggal tersebut.');
+    }
+
+    for (let i = 0; i < targetRefs.length; i += 400) {
+      const chunk = targetRefs.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (const ref of chunk) {
+        batch.delete(ref);
+      }
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, 'attendances');
+      }
+    }
+
+    return { ok: true, deleted: targetRefs.length } as T;
   }
 
   if (pathname === '/teaching/journals' && method === 'POST') {

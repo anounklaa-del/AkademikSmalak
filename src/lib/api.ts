@@ -1,5 +1,6 @@
 import {
   downloadFileFromFirestore,
+  fetchFileDataFromFirestore,
   fetchFilePreviewUrlFromFirestore,
   firebaseApiFetch,
   uploadFileToFirestore,
@@ -65,4 +66,12 @@ export async function downloadProtectedFile(fileId: number, filename?: string): 
 
 export async function fetchProtectedFileUrl(fileId: number): Promise<string> {
   return fetchFilePreviewUrlFromFirestore(fileId);
+}
+
+export async function fetchProtectedFileData(fileId: number): Promise<{
+  dataBase64: string;
+  mimeType: string;
+  originalName: string;
+}> {
+  return fetchFileDataFromFirestore(fileId);
 }

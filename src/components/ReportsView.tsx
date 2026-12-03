@@ -1,7 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { FileSpreadsheet, FileText, FileType2, Printer } from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
-import { exportToExcel, exportToPDF, exportToWord, printDocument } from '../lib/exportUtils.ts';
+import {
+  exportToExcel,
+  exportToPDF,
+  exportToWord,
+  prepareEmbeddedImages,
+  printDocument,
+} from '../lib/exportUtils.ts';
 import type {
   ClassItem,
   CurriculumDoc,
@@ -83,7 +89,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
     setMessage(null);
     try {
       const res = await apiFetch<{ journals: TeachingJournal[] }>('/teaching/overview');
-      const headers = ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Hadir', 'Absen', 'Status'];
+      const headers = ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Hadir', 'Absen', 'Status', 'Foto Dokumentasi'];
       const rows = res.journals.map((j) => [
         j.date,
         j.class_name,
@@ -92,13 +98,45 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
         j.present_count,
         j.absent_count,
         j.status,
+        j.photo_name || 'Tidak ada foto',
       ]);
       const title = `Jurnal Mengajar — ${user.subject_name}`;
       const subtitle = `Guru: ${user.name}`;
-      if (format === 'print') printDocument({ title, subtitle, headers, rows, signer });
-      else if (format === 'excel') exportToExcel('laporan_jurnal_mengajar.xlsx', 'Jurnal Mengajar', headers, rows, { title, subtitle });
-      else if (format === 'word') await exportToWord('laporan_jurnal_mengajar.docx', title, subtitle, headers, rows, undefined, signer);
-      else exportToPDF('laporan_jurnal_mengajar.pdf', title, subtitle, headers, rows, { signer });
+      if (format === 'excel') {
+        exportToExcel('laporan_jurnal_mengajar.xlsx', 'Jurnal Mengajar', headers, rows, { title, subtitle });
+      } else {
+        const rowImages = await prepareEmbeddedImages(
+          res.journals.map((j) => ({ fileId: j.photo_file_id, caption: j.photo_name || undefined }))
+        );
+        if (format === 'print') {
+          printDocument({
+            title,
+            subtitle,
+            headers,
+            rows,
+            orientation: 'landscape',
+            signer,
+            rowImages,
+          });
+        } else if (format === 'word') {
+          await exportToWord(
+            'laporan_jurnal_mengajar.docx',
+            title,
+            subtitle,
+            headers,
+            rows,
+            undefined,
+            signer,
+            { rowImages }
+          );
+        } else {
+          await exportToPDF('laporan_jurnal_mengajar.pdf', title, subtitle, headers, rows, {
+            orientation: 'landscape',
+            signer,
+            rowImages,
+          });
+        }
+      }
       setMessage(format === 'print' ? 'Jendela cetak Jurnal Mengajar dibuka.' : 'Laporan Jurnal Mengajar berhasil diunduh.');
     } finally {
       setBusy(null);
@@ -256,7 +294,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
           <div>
             <h3 className="font-display font-semibold text-base">Laporan Jurnal Mengajar & Kehadiran</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Rekap seluruh catatan tatap muka, materi pokok, jumlah siswa hadir, dan kendala kelas.
+              Rekap catatan tatap muka, materi pokok, jumlah siswa hadir, kendala kelas, beserta foto dokumentasi pembelajaran.
             </p>
           </div>
           {renderCardActions(exportJournals)}

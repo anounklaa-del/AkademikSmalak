@@ -16,6 +16,7 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
+import { fetchProtectedFileData } from './api.ts';
 
 const SCHOOL_LOGO_URL = '/assets/aistudio/image_7e5a6aab.png';
 let cachedLogoBytes: Uint8Array | null | undefined;
@@ -57,6 +58,15 @@ async function getSchoolLogoDataUrl(): Promise<string | null> {
   }
 }
 
+export interface EmbeddedImageData {
+  dataUrl: string;
+  bytes: Uint8Array;
+  type: 'jpg' | 'png';
+  width: number;
+  height: number;
+  caption?: string;
+}
+
 export interface ExportSigner {
   role?: string;
   name?: string;
@@ -69,6 +79,95 @@ export interface ExportOptions {
   notes?: string[];
   orientation?: 'portrait' | 'landscape';
   signer?: ExportSigner;
+  rowImages?: Array<EmbeddedImageData | null>;
+  imageColIndex?: number;
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function normalizeImageForExport(
+  dataBase64: string,
+  mimeType: string,
+  caption?: string
+): Promise<EmbeddedImageData | null> {
+  if (!dataBase64) return null;
+  const srcUrl = `data:${mimeType || 'image/jpeg'};base64,${dataBase64}`;
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Gagal memuat gambar'));
+      el.src = srcUrl;
+    });
+
+    const natW = img.naturalWidth || 400;
+    const natH = img.naturalHeight || 300;
+    const maxDim = 640;
+    const scale = Math.min(1, maxDim / Math.max(natW, natH));
+    const targetW = Math.max(1, Math.round(natW * scale));
+    const targetH = Math.max(1, Math.round(natH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.84);
+    const jpegBase64 = jpegDataUrl.split(',')[1] || '';
+    if (!jpegBase64) return null;
+
+    return {
+      dataUrl: jpegDataUrl,
+      bytes: base64ToUint8Array(jpegBase64),
+      type: 'jpg',
+      width: targetW,
+      height: targetH,
+      caption,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function prepareEmbeddedImages(
+  items: Array<{ fileId?: number | null; caption?: string }>
+): Promise<Array<EmbeddedImageData | null>> {
+  const cache = new Map<number, Promise<EmbeddedImageData | null>>();
+  return Promise.all(
+    items.map(async (item) => {
+      if (!item.fileId) return null;
+      let pending = cache.get(item.fileId);
+      if (!pending) {
+        pending = (async () => {
+          try {
+            const raw = await fetchProtectedFileData(item.fileId!);
+            return await normalizeImageForExport(
+              raw.dataBase64,
+              raw.mimeType,
+              item.caption || raw.originalName
+            );
+          } catch {
+            return null;
+          }
+        })();
+        cache.set(item.fileId, pending);
+      }
+      const resolved = await pending;
+      if (!resolved) return null;
+      return item.caption ? { ...resolved, caption: item.caption } : resolved;
+    })
+  );
 }
 
 function triggerDownload(blob: Blob, filename: string) {
@@ -196,6 +295,9 @@ export async function exportToPDF(
     cursorY += 1.5;
   }
 
+  const rowImages = options?.rowImages;
+  const imgColIndex = options?.imageColIndex ?? headers.length - 1;
+
   autoTable(doc, {
     startY: cursorY,
     head: [headers],
@@ -217,6 +319,41 @@ export async function exportToPDF(
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252],
+    },
+    columnStyles: rowImages
+      ? {
+          [imgColIndex]: {
+            cellWidth: 34,
+            halign: 'center',
+            valign: 'middle',
+          },
+        }
+      : undefined,
+    didParseCell: (data) => {
+      if (!rowImages || data.section !== 'body' || data.column.index !== imgColIndex) return;
+      const img = rowImages[data.row.index];
+      if (img) {
+        data.cell.text = [''];
+        data.cell.styles.minCellHeight = 26;
+      }
+    },
+    didDrawCell: (data) => {
+      if (!rowImages || data.section !== 'body' || data.column.index !== imgColIndex) return;
+      const img = rowImages[data.row.index];
+      if (!img) return;
+      const pad = 2;
+      const availW = Math.max(6, data.cell.width - pad * 2);
+      const availH = Math.max(6, data.cell.height - pad * 2);
+      const ratio = Math.min(availW / img.width, availH / img.height);
+      const drawW = img.width * ratio;
+      const drawH = img.height * ratio;
+      const x = data.cell.x + (data.cell.width - drawW) / 2;
+      const y = data.cell.y + (data.cell.height - drawH) / 2;
+      try {
+        doc.addImage(img.dataUrl, img.type === 'png' ? 'PNG' : 'JPEG', x, y, drawW, drawH);
+      } catch {
+        // ignore invalid image
+      }
     },
     margin: { left: 14, right: 14, bottom: 18 },
   });
@@ -264,11 +401,14 @@ export async function exportToWord(
   headers: string[],
   rows: Array<Array<string | number>>,
   extraNotes?: string[],
-  signer?: ExportSigner
+  signer?: ExportSigner,
+  options?: { rowImages?: Array<EmbeddedImageData | null>; imageColIndex?: number }
 ): Promise<void> {
   const border = { style: BorderStyle.SINGLE, size: 1, color: 'CBD5E1' };
   const cellMargins = { top: 100, bottom: 100, left: 120, right: 120 };
   const printDate = formatPrintDate();
+  const rowImages = options?.rowImages;
+  const imgColIndex = options?.imageColIndex ?? headers.length - 1;
 
   const headerRow = new TableRow({
     tableHeader: true,
@@ -290,9 +430,13 @@ export async function exportToWord(
   const bodyRows = rows.map(
     (r, rIdx) =>
       new TableRow({
-        children: r.map(
-          (cell) =>
-            new TableCell({
+        children: r.map((cell, cIdx) => {
+          const embeddedImg = rowImages && cIdx === imgColIndex ? rowImages[rIdx] : null;
+          if (embeddedImg) {
+            const ratio = Math.min(110 / embeddedImg.width, 78 / embeddedImg.height);
+            const drawW = Math.max(24, Math.round(embeddedImg.width * ratio));
+            const drawH = Math.max(18, Math.round(embeddedImg.height * ratio));
+            return new TableCell({
               borders: { top: border, bottom: border, left: border, right: border },
               margins: cellMargins,
               shading:
@@ -301,11 +445,33 @@ export async function exportToWord(
                   : undefined,
               children: [
                 new Paragraph({
-                  children: [new TextRun({ text: String(cell ?? ''), size: 19, color: '0F172A' })],
+                  alignment: AlignmentType.CENTER,
+                  children: [
+                    new ImageRun({
+                      type: embeddedImg.type,
+                      data: embeddedImg.bytes,
+                      transformation: { width: drawW, height: drawH },
+                    }),
+                  ],
                 }),
               ],
-            })
-        ),
+            });
+          }
+
+          return new TableCell({
+            borders: { top: border, bottom: border, left: border, right: border },
+            margins: cellMargins,
+            shading:
+              rIdx % 2 === 1
+                ? { type: ShadingType.CLEAR, color: 'auto', fill: 'F8FAFC' }
+                : undefined,
+            children: [
+              new Paragraph({
+                children: [new TextRun({ text: String(cell ?? ''), size: 19, color: '0F172A' })],
+              }),
+            ],
+          });
+        }),
       })
   );
 
@@ -411,10 +577,13 @@ export interface PrintDocumentParams {
   notes?: string[];
   orientation?: 'portrait' | 'landscape';
   signer?: ExportSigner;
+  rowImages?: Array<EmbeddedImageData | null>;
+  imageColIndex?: number;
 }
 
 export function printDocument(params: PrintDocumentParams): void {
-  const { title, subtitle, headers, rows, notes, signer } = params;
+  const { title, subtitle, headers, rows, notes, signer, rowImages } = params;
+  const imgColIndex = params.imageColIndex ?? headers.length - 1;
   const orientation = params.orientation || (headers.length > 6 ? 'landscape' : 'portrait');
   const printDate = formatPrintDate();
 
@@ -508,13 +677,23 @@ export function printDocument(params: PrintDocumentParams): void {
     rows.forEach((row, idx) => {
       const tr = document.createElement('tr');
       if (idx % 2 === 1) tr.style.backgroundColor = '#F8FAFC';
-      for (const cell of row) {
+      row.forEach((cell, cIdx) => {
         const td = document.createElement('td');
-        td.textContent = String(cell ?? '');
         td.style.cssText =
           'padding: 6px 8px; border: 1px solid #CBD5E1; color: #0F172A; vertical-align: top; word-break: break-word;';
+        const embeddedImg = rowImages && cIdx === imgColIndex ? rowImages[idx] : null;
+        if (embeddedImg) {
+          const thumb = document.createElement('img');
+          thumb.src = embeddedImg.dataUrl;
+          thumb.alt = embeddedImg.caption || 'Foto Dokumentasi';
+          thumb.style.cssText =
+            'width: 108px; max-height: 80px; object-fit: cover; border-radius: 4px; border: 1px solid #CBD5E1; display: block; margin: 0 auto;';
+          td.appendChild(thumb);
+        } else {
+          td.textContent = String(cell ?? '');
+        }
         tr.appendChild(td);
-      }
+      });
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
@@ -560,9 +739,31 @@ export function printDocument(params: PrintDocumentParams): void {
     window.removeEventListener('afterprint', cleanup);
   };
   window.addEventListener('afterprint', cleanup);
-  window.print();
-  // Fallback cleanup in case afterprint does not fire in some headless environments
-  setTimeout(cleanup, 60000);
+
+  const imgs = Array.from(sheet.querySelectorAll('img'));
+  const triggerPrint = () => {
+    window.print();
+    setTimeout(cleanup, 60000);
+  };
+
+  if (imgs.length > 0) {
+    const waits = imgs.map((im) =>
+      im.complete
+        ? Promise.resolve()
+        : new Promise<void>((res) => {
+            im.onload = () => res();
+            im.onerror = () => res();
+          })
+    );
+    void Promise.race([
+      Promise.all(waits),
+      new Promise<void>((res) => setTimeout(res, 600)),
+    ]).then(() => {
+      requestAnimationFrame(triggerPrint);
+    });
+  } else {
+    triggerPrint();
+  }
 }
 
 export function downloadStudentImportTemplate(classNames: string[]): void {
