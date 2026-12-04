@@ -275,10 +275,11 @@ service cloud.firestore {
 
     function isValidTeachingJournal(data) {
       return data.keys().hasAll(['numericId', 'ownerUid', 'classId', 'className', 'date', 'periodLabel', 'topic', 'learningOutcome', 'method', 'obstacles', 'followUp', 'presentCount', 'absentCount', 'status', 'photoName', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['numericId', 'ownerUid', 'classId', 'className', 'date', 'periodLabel', 'topic', 'learningOutcome', 'method', 'obstacles', 'followUp', 'presentCount', 'absentCount', 'status', 'photoFileId', 'photoName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['numericId', 'ownerUid', 'activityType', 'classId', 'className', 'date', 'periodLabel', 'topic', 'learningOutcome', 'method', 'obstacles', 'followUp', 'presentCount', 'absentCount', 'status', 'photoFileId', 'photoName', 'createdAt', 'updatedAt'])
         && data.numericId is number
         && data.ownerUid == request.auth.uid
         && isValidId(data.ownerUid)
+        && (!('activityType' in data) || data.activityType in ['Jurnal Mengajar', 'Rapat Bulanan', 'Kegiatan Pelatihan', 'MGMP', 'Dinas Luar'])
         && data.classId is number
         && isStr(data.className, 0, 40)
         && isStr(data.date, 4, 20)
@@ -785,7 +786,7 @@ service cloud.firestore {
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && isActiveTeacher()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['classId', 'className', 'date', 'periodLabel', 'topic', 'learningOutcome', 'method', 'obstacles', 'followUp', 'presentCount', 'absentCount', 'status', 'photoFileId', 'photoName', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activityType', 'classId', 'className', 'date', 'periodLabel', 'topic', 'learningOutcome', 'method', 'obstacles', 'followUp', 'presentCount', 'absentCount', 'status', 'photoFileId', 'photoName', 'updatedAt']);
       allow delete: if isValidId(docId) && isSignedIn() && existing().ownerUid == request.auth.uid && isActiveTeacher();
     }
 

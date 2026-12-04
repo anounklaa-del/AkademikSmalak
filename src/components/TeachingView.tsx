@@ -22,6 +22,7 @@ import type {
   AttendanceRow,
   AttitudeNote,
   ClassItem,
+  JournalActivityType,
   LearningMaterial,
   Student,
   StudentAttendanceRecap,
@@ -41,6 +42,56 @@ interface TeachingViewProps {
 type TeachingSubTab = 'jadwal' | 'presensi' | 'jurnal' | 'sikap' | 'lkpd';
 
 const DAYS = ['', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+const JOURNAL_ACTIVITY_OPTIONS: Array<{
+  value: JournalActivityType;
+  label: string;
+  defaultLocation: string;
+  badgeClass: string;
+}> = [
+  {
+    value: 'Jurnal Mengajar',
+    label: 'Jurnal Mengajar',
+    defaultLocation: 'Diskusi & Tanya Jawab',
+    badgeClass:
+      'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',
+  },
+  {
+    value: 'Rapat Bulanan',
+    label: 'Rapat Bulanan',
+    defaultLocation: 'Ruang Rapat / Aula Sekolah',
+    badgeClass:
+      'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800',
+  },
+  {
+    value: 'Kegiatan Pelatihan',
+    label: 'Kegiatan Pelatihan',
+    defaultLocation: 'Lokasi / Penyelenggara Pelatihan',
+    badgeClass:
+      'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+  },
+  {
+    value: 'MGMP',
+    label: 'MGMP',
+    defaultLocation: 'MGMP Tingkat Sekolah / Wilayah',
+    badgeClass:
+      'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
+  },
+  {
+    value: 'Dinas Luar',
+    label: 'Dinas Luar',
+    defaultLocation: 'Instansi / Lokasi Tugas Luar',
+    badgeClass:
+      'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
+  },
+];
+
+function getJournalBadgeClass(type?: JournalActivityType): string {
+  return (
+    JOURNAL_ACTIVITY_OPTIONS.find((o) => o.value === (type || 'Jurnal Mengajar'))?.badgeClass ||
+    JOURNAL_ACTIVITY_OPTIONS[0].badgeClass
+  );
+}
 
 const JournalPhotoThumb: React.FC<{
   fileId: number;
@@ -155,6 +206,8 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
 
   // Journal form + Auto-save draft
   const journalDraftKey = `draft_journal_${user.id}`;
+  const [jActivityType, setJActivityType] = useState<JournalActivityType>('Jurnal Mengajar');
+  const [jTypeFilter, setJTypeFilter] = useState<'Semua' | JournalActivityType>('Semua');
   const [jClassId, setJClassId] = useState<number>(initialClassId || classes[0]?.id || 0);
   const [jDate, setJDate] = useState(new Date().toISOString().slice(0, 10));
   const [jPeriod, setJPeriod] = useState('Jam ke 1–2');
@@ -530,6 +583,25 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
     attEditorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const handleSelectJournalActivityType = (nextType: JournalActivityType) => {
+    setJActivityType(nextType);
+    const defaultLocations = new Set(JOURNAL_ACTIVITY_OPTIONS.map((o) => o.defaultLocation));
+    const nextOption = JOURNAL_ACTIVITY_OPTIONS.find((o) => o.value === nextType);
+    if (nextType === 'Jurnal Mengajar') {
+      if (!jClassId && classes[0]) setJClassId(classes[0].id);
+      if (jPeriod === '08:00 – 11:00' || !jPeriod) setJPeriod('Jam ke 1–2');
+      if (!jMethod || defaultLocations.has(jMethod)) {
+        setJMethod('Diskusi & Tanya Jawab');
+      }
+    } else {
+      setJClassId(0);
+      if (jPeriod === 'Jam ke 1–2' || !jPeriod) setJPeriod('08:00 – 11:00');
+      if (!jMethod || defaultLocations.has(jMethod)) {
+        setJMethod(nextOption?.defaultLocation || nextType);
+      }
+    }
+  };
+
   const handleAddJournal = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -537,7 +609,8 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
       await apiFetch('/teaching/journals', {
         method: 'POST',
         body: JSON.stringify({
-          class_id: jClassId,
+          activity_type: jActivityType,
+          class_id: jActivityType === 'Jurnal Mengajar' ? jClassId : jClassId || 0,
           date: jDate,
           period_label: jPeriod,
           topic: jTopic,
@@ -556,7 +629,7 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
       setJFollowUp('');
       setJAutoSave(null);
       localStorage.removeItem(journalDraftKey);
-      setFeedback('Jurnal mengajar berhasil dicatat.');
+      setFeedback(`${jActivityType} berhasil dicatat.`);
       await loadOverview();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan jurnal.');
@@ -638,12 +711,18 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
     A: attRows.filter((r) => r.status === 'A').length,
   };
 
-  const filteredJournals = journals.filter((j) =>
-    !jSearch.trim()
-      ? true
-      : j.topic.toLowerCase().includes(jSearch.toLowerCase()) ||
-        j.class_name.toLowerCase().includes(jSearch.toLowerCase())
-  );
+  const filteredJournals = journals.filter((j) => {
+    const jType = j.activity_type || 'Jurnal Mengajar';
+    if (jTypeFilter !== 'Semua' && jType !== jTypeFilter) return false;
+    const q = jSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      j.topic.toLowerCase().includes(q) ||
+      j.class_name.toLowerCase().includes(q) ||
+      j.method.toLowerCase().includes(q) ||
+      jType.toLowerCase().includes(q)
+    );
+  });
 
   const selectedClassName = classes.find((c) => c.id === selectedClassId)?.name || 'Kelas';
   const classStudentRecaps = studentRecaps.filter((s) => s.class_id === selectedClassId);
@@ -676,7 +755,7 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
       <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-fit">
         {[
           { id: 'presensi', label: 'Presensi Sekali Klik' },
-          { id: 'jurnal', label: 'Jurnal Mengajar' },
+          { id: 'jurnal', label: 'Jurnal & Kegiatan' },
           { id: 'jadwal', label: 'Jadwal Mengajar' },
           { id: 'sikap', label: 'Catatan Sikap' },
           { id: 'lkpd', label: 'LKPD & Bahan Ajar' },
@@ -1325,18 +1404,48 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
             onSubmit={handleAddJournal}
             className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3.5 h-fit"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-semibold text-base">Catat Jurnal Mengajar</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display font-semibold text-base">Catat Jurnal & Kegiatan</h3>
               {jAutoSave && <span className="text-[11px] text-emerald-600">{jAutoSave}</span>}
             </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1.5">Jenis Jurnal / Kegiatan</label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                {JOURNAL_ACTIVITY_OPTIONS.map((opt) => {
+                  const active = jActivityType === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => handleSelectJournalActivityType(opt.value)}
+                      className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors text-left truncate ${
+                        active
+                          ? 'bg-[var(--accent)] text-white border-[var(--accent)] shadow-xs'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                      title={opt.label}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium mb-1">Kelas</label>
+                <label className="block text-xs font-medium mb-1">
+                  {jActivityType === 'Jurnal Mengajar' ? 'Kelas' : 'Lingkup / Kelas (Opsional)'}
+                </label>
                 <select
                   value={jClassId}
                   onChange={(e) => setJClassId(Number(e.target.value))}
                   className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
                 >
+                  {jActivityType !== 'Jurnal Mengajar' && (
+                    <option value={0}>Umum / Non-Kelas</option>
+                  )}
                   {classes.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -1357,58 +1466,91 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium mb-1">Jam Pelajaran</label>
+                <label className="block text-xs font-medium mb-1">
+                  {jActivityType === 'Jurnal Mengajar' ? 'Jam Pelajaran' : 'Waktu / Sesi'}
+                </label>
                 <input
                   type="text"
                   required
                   value={jPeriod}
                   onChange={(e) => setJPeriod(e.target.value)}
+                  placeholder={jActivityType === 'Jurnal Mengajar' ? 'Jam ke 1–2' : '08:00 – 11:00'}
                   className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">Metode</label>
+                <label className="block text-xs font-medium mb-1">
+                  {jActivityType === 'Jurnal Mengajar' ? 'Metode' : 'Penyelenggara / Lokasi'}
+                </label>
                 <input
                   type="text"
                   value={jMethod}
                   onChange={(e) => setJMethod(e.target.value)}
+                  placeholder={
+                    jActivityType === 'Jurnal Mengajar'
+                      ? 'Diskusi & Tanya Jawab'
+                      : 'Lokasi atau penyelenggara'
+                  }
                   className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Materi Pokok</label>
+              <label className="block text-xs font-medium mb-1">
+                {jActivityType === 'Jurnal Mengajar' ? 'Materi Pokok' : 'Nama Kegiatan / Agenda'}
+              </label>
               <input
                 type="text"
                 required
                 value={jTopic}
                 onChange={(e) => setJTopic(e.target.value)}
-                placeholder="Topik pembelajaran hari ini"
+                placeholder={
+                  jActivityType === 'Jurnal Mengajar'
+                    ? 'Topik pembelajaran hari ini'
+                    : `Agenda ${jActivityType.toLowerCase()}`
+                }
                 className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Ketercapaian Tujuan</label>
+              <label className="block text-xs font-medium mb-1">
+                {jActivityType === 'Jurnal Mengajar'
+                  ? 'Ketercapaian Tujuan'
+                  : 'Hasil / Ringkasan Kegiatan'}
+              </label>
               <textarea
                 rows={2}
                 value={jOutcome}
                 onChange={(e) => setJOutcome(e.target.value)}
+                placeholder={
+                  jActivityType === 'Jurnal Mengajar'
+                    ? 'Ringkasan ketercapaian tujuan belajar'
+                    : 'Notulen singkat, materi, atau hasil kegiatan'
+                }
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Catatan Kendala & Tindak Lanjut</label>
+              <label className="block text-xs font-medium mb-1">
+                {jActivityType === 'Jurnal Mengajar'
+                  ? 'Catatan Kendala & Tindak Lanjut'
+                  : 'Tindak Lanjut / Catatan'}
+              </label>
               <textarea
                 rows={2}
                 value={jObstacles}
                 onChange={(e) => setJObstacles(e.target.value)}
-                placeholder="Kendala kelas dan rencana perbaikan"
+                placeholder={
+                  jActivityType === 'Jurnal Mengajar'
+                    ? 'Kendala kelas dan rencana perbaikan'
+                    : 'Rencana tindak lanjut atau catatan penting'
+                }
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
               />
             </div>
             <div>
               <label className="block text-xs font-medium mb-1.5">
-                Foto Dokumentasi Pembelajaran (Opsional)
+                Foto Dokumentasi Kegiatan (Opsional)
               </label>
               {jPhoto ? (
                 <div className="relative rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2.5 flex items-center gap-3">
@@ -1477,166 +1619,236 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
               disabled={uploadingPhoto}
               className="w-full min-h-[42px] rounded-xl bg-[var(--accent)] text-white text-sm font-semibold disabled:opacity-60"
             >
-              Simpan Jurnal Mengajar
+              Simpan {jActivityType}
             </button>
           </form>
 
           <div className="lg:col-span-7 space-y-4">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={jSearch}
-                  onChange={(e) => setJSearch(e.target.value)}
-                  placeholder="Cari materi atau kelas..."
-                  className="w-full min-h-[38px] pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={jSearch}
+                    onChange={(e) => setJSearch(e.target.value)}
+                    placeholder="Cari materi, agenda, lokasi, atau kelas..."
+                    className="w-full min-h-[38px] pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                  />
+                </div>
+                <ExportButtons
+                  compact
+                  onPrint={async () => {
+                    const rowImages = await prepareEmbeddedImages(
+                      filteredJournals.map((j) => ({ fileId: j.photo_file_id, caption: j.photo_name || undefined }))
+                    );
+                    printDocument({
+                      title: `Jurnal & Catatan Kegiatan — ${user.subject_name}`,
+                      subtitle: `Guru: ${user.name}${jTypeFilter !== 'Semua' ? ` · Filter: ${jTypeFilter}` : ''}`,
+                      headers: ['Tanggal', 'Jenis', 'Kelas / Lingkup', 'Waktu/Jam', 'Materi / Agenda', 'Hadir/Absen', 'Status', 'Catatan / Hasil', 'Foto Dokumentasi'],
+                      rows: filteredJournals.map((j) => {
+                        const jType = j.activity_type || 'Jurnal Mengajar';
+                        const attStr = jType === 'Jurnal Mengajar' ? `${j.present_count} H / ${j.absent_count} TH` : '-';
+                        return [
+                          j.date,
+                          jType,
+                          j.class_name,
+                          j.period_label,
+                          j.topic,
+                          attStr,
+                          j.status,
+                          j.obstacles || j.learning_outcome || '-',
+                          j.photo_name || 'Tidak ada foto',
+                        ];
+                      }),
+                      orientation: 'landscape',
+                      signer: teachingSigner,
+                      rowImages,
+                    });
+                  }}
+                  onExcel={() =>
+                    exportToExcel(
+                      'jurnal_kegiatan_guru.xlsx',
+                      'Jurnal Kegiatan',
+                      ['Tanggal', 'Jenis', 'Kelas / Lingkup', 'Waktu/Jam', 'Materi / Agenda', 'Metode / Lokasi', 'Hadir', 'Absen', 'Status', 'Hasil / Ketercapaian', 'Catatan / Kendala', 'Foto Dokumentasi'],
+                      filteredJournals.map((j) => [
+                        j.date,
+                        j.activity_type || 'Jurnal Mengajar',
+                        j.class_name,
+                        j.period_label,
+                        j.topic,
+                        j.method,
+                        j.present_count,
+                        j.absent_count,
+                        j.status,
+                        j.learning_outcome,
+                        j.obstacles,
+                        j.photo_name || 'Tidak ada foto',
+                      ]),
+                      { title: `Jurnal & Catatan Kegiatan — ${user.subject_name}`, subtitle: `Guru: ${user.name}` }
+                    )
+                  }
+                  onWord={async () => {
+                    const rowImages = await prepareEmbeddedImages(
+                      filteredJournals.map((j) => ({ fileId: j.photo_file_id, caption: j.photo_name || undefined }))
+                    );
+                    await exportToWord(
+                      'jurnal_kegiatan_guru.docx',
+                      `Jurnal & Catatan Kegiatan — ${user.subject_name}`,
+                      `Guru: ${user.name}${jTypeFilter !== 'Semua' ? ` · Filter: ${jTypeFilter}` : ''}`,
+                      ['Tanggal', 'Jenis', 'Kelas / Lingkup', 'Waktu/Jam', 'Materi / Agenda', 'Hadir/Tdk', 'Catatan', 'Foto Dokumentasi'],
+                      filteredJournals.map((j) => {
+                        const jType = j.activity_type || 'Jurnal Mengajar';
+                        const attStr = jType === 'Jurnal Mengajar' ? `${j.present_count}/${j.absent_count}` : '-';
+                        return [
+                          j.date,
+                          jType,
+                          j.class_name,
+                          j.period_label,
+                          j.topic,
+                          attStr,
+                          j.obstacles || j.learning_outcome || '-',
+                          j.photo_name || 'Tidak ada foto',
+                        ];
+                      }),
+                      undefined,
+                      teachingSigner,
+                      { rowImages }
+                    );
+                  }}
+                  onPdf={async () => {
+                    const rowImages = await prepareEmbeddedImages(
+                      filteredJournals.map((j) => ({ fileId: j.photo_file_id, caption: j.photo_name || undefined }))
+                    );
+                    await exportToPDF(
+                      'jurnal_kegiatan_guru.pdf',
+                      `Jurnal & Catatan Kegiatan — ${user.subject_name}`,
+                      `Guru: ${user.name}${jTypeFilter !== 'Semua' ? ` · Filter: ${jTypeFilter}` : ''}`,
+                      ['Tanggal', 'Jenis', 'Kelas / Lingkup', 'Waktu/Jam', 'Materi / Agenda', 'Hadir', 'Status', 'Foto Dokumentasi'],
+                      filteredJournals.map((j) => {
+                        const jType = j.activity_type || 'Jurnal Mengajar';
+                        const attStr = jType === 'Jurnal Mengajar' ? `${j.present_count} H / ${j.absent_count} TH` : '-';
+                        return [
+                          j.date,
+                          jType,
+                          j.class_name,
+                          j.period_label,
+                          j.topic,
+                          attStr,
+                          j.status,
+                          j.photo_name || 'Tidak ada foto',
+                        ];
+                      }),
+                      { orientation: 'landscape', signer: teachingSigner, rowImages }
+                    );
+                  }}
                 />
               </div>
-              <ExportButtons
-                compact
-                onPrint={async () => {
-                  const rowImages = await prepareEmbeddedImages(
-                    filteredJournals.map((j) => ({ fileId: j.photo_file_id, caption: j.photo_name || undefined }))
+
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                {(['Semua', ...JOURNAL_ACTIVITY_OPTIONS.map((o) => o.value)] as const).map((typeKey) => {
+                  const active = jTypeFilter === typeKey;
+                  const count =
+                    typeKey === 'Semua'
+                      ? journals.length
+                      : journals.filter((j) => (j.activity_type || 'Jurnal Mengajar') === typeKey).length;
+                  return (
+                    <button
+                      key={typeKey}
+                      type="button"
+                      onClick={() => setJTypeFilter(typeKey)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                        active
+                          ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {typeKey} ({count})
+                    </button>
                   );
-                  printDocument({
-                    title: `Jurnal Mengajar — ${user.subject_name}`,
-                    subtitle: `Guru: ${user.name}`,
-                    headers: ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Hadir/Absen', 'Status', 'Kendala / Hasil', 'Foto Dokumentasi'],
-                    rows: filteredJournals.map((j) => [
-                      j.date,
-                      j.class_name,
-                      j.period_label,
-                      j.topic,
-                      `${j.present_count} H / ${j.absent_count} TH`,
-                      j.status,
-                      j.obstacles || j.learning_outcome || '-',
-                      j.photo_name || 'Tidak ada foto',
-                    ]),
-                    orientation: 'landscape',
-                    signer: teachingSigner,
-                    rowImages,
-                  });
-                }}
-                onExcel={() =>
-                  exportToExcel(
-                    'jurnal_mengajar.xlsx',
-                    'Jurnal Mengajar',
-                    ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Metode', 'Hadir', 'Absen', 'Status', 'Ketercapaian', 'Kendala', 'Foto Dokumentasi'],
-                    filteredJournals.map((j) => [
-                      j.date,
-                      j.class_name,
-                      j.period_label,
-                      j.topic,
-                      j.method,
-                      j.present_count,
-                      j.absent_count,
-                      j.status,
-                      j.learning_outcome,
-                      j.obstacles,
-                      j.photo_name || 'Tidak ada foto',
-                    ]),
-                    { title: `Jurnal Mengajar — ${user.subject_name}`, subtitle: `Guru: ${user.name}` }
-                  )
-                }
-                onWord={async () => {
-                  const rowImages = await prepareEmbeddedImages(
-                    filteredJournals.map((j) => ({ fileId: j.photo_file_id, caption: j.photo_name || undefined }))
-                  );
-                  await exportToWord(
-                    'jurnal_mengajar.docx',
-                    `Jurnal Mengajar — ${user.subject_name}`,
-                    `Guru: ${user.name}`,
-                    ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Hadir/Tdk', 'Catatan', 'Foto Dokumentasi'],
-                    filteredJournals.map((j) => [
-                      j.date,
-                      j.class_name,
-                      j.period_label,
-                      j.topic,
-                      `${j.present_count}/${j.absent_count}`,
-                      j.obstacles || j.learning_outcome || '-',
-                      j.photo_name || 'Tidak ada foto',
-                    ]),
-                    undefined,
-                    teachingSigner,
-                    { rowImages }
-                  );
-                }}
-                onPdf={async () => {
-                  const rowImages = await prepareEmbeddedImages(
-                    filteredJournals.map((j) => ({ fileId: j.photo_file_id, caption: j.photo_name || undefined }))
-                  );
-                  await exportToPDF(
-                    'jurnal_mengajar.pdf',
-                    `Jurnal Mengajar — ${user.subject_name}`,
-                    `Guru: ${user.name}`,
-                    ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Hadir', 'Status', 'Foto Dokumentasi'],
-                    filteredJournals.map((j) => [
-                      j.date,
-                      j.class_name,
-                      j.period_label,
-                      j.topic,
-                      `${j.present_count} H / ${j.absent_count} TH`,
-                      j.status,
-                      j.photo_name || 'Tidak ada foto',
-                    ]),
-                    { orientation: 'landscape', signer: teachingSigner, rowImages }
-                  );
-                }}
-              />
+                })}
+              </div>
             </div>
 
             <div className="space-y-3">
-              {filteredJournals.map((j) => (
-                <article
-                  key={j.id}
-                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-2"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="text-xs text-slate-500 font-mono tabular-nums">
-                        {j.date} · {j.class_name} · {j.period_label} · Hadir {j.present_count} / Absen{' '}
-                        {j.absent_count}
-                      </div>
-                      <h4 className="font-display font-semibold text-base text-slate-900 dark:text-slate-100 mt-1">
-                        {j.topic}
-                      </h4>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await apiFetch(`/teaching/journals/${j.id}`, { method: 'DELETE' });
-                        await loadOverview();
-                      }}
-                      className="p-2 text-slate-400 hover:text-rose-600"
-                      aria-label="Hapus jurnal"
+              {filteredJournals.length === 0 ? (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-500">
+                  Belum ada catatan {jTypeFilter === 'Semua' ? 'jurnal atau kegiatan' : jTypeFilter}.
+                </div>
+              ) : (
+                filteredJournals.map((j) => {
+                  const jType = j.activity_type || 'Jurnal Mengajar';
+                  return (
+                    <article
+                      key={j.id}
+                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-2"
                     >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                  {j.learning_outcome && (
-                    <p className="text-sm text-slate-600 dark:text-slate-300">{j.learning_outcome}</p>
-                  )}
-                  {j.obstacles && (
-                    <p className="text-xs text-amber-700 dark:text-amber-400">Kendala: {j.obstacles}</p>
-                  )}
-                  {j.photo_file_id && (
-                    <JournalPhotoThumb
-                      fileId={j.photo_file_id}
-                      fileName={j.photo_name || `foto-jurnal-${j.id}.jpg`}
-                      title={j.topic}
-                      onZoom={(url) =>
-                        setLightboxPhoto({
-                          url,
-                          title: `${j.class_name} · ${j.topic}`,
-                          fileId: j.photo_file_id!,
-                          fileName: j.photo_name || `foto-jurnal-${j.id}.jpg`,
-                        })
-                      }
-                    />
-                  )}
-                </article>
-              ))}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-semibold ${getJournalBadgeClass(
+                                jType
+                              )}`}
+                            >
+                              {jType}
+                            </span>
+                            <span className="text-xs text-slate-500 font-mono tabular-nums">
+                              {j.date} · {j.class_name} · {j.period_label}
+                              {jType === 'Jurnal Mengajar' &&
+                                ` · Hadir ${j.present_count} / Absen ${j.absent_count}`}
+                            </span>
+                          </div>
+                          <h4 className="font-display font-semibold text-base text-slate-900 dark:text-slate-100 mt-1.5">
+                            {j.topic}
+                          </h4>
+                          {j.method && (
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {jType === 'Jurnal Mengajar' ? 'Metode:' : 'Lokasi / Penyelenggara:'}{' '}
+                              {j.method}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/teaching/journals/${j.id}`, { method: 'DELETE' });
+                            await loadOverview();
+                          }}
+                          className="p-2 text-slate-400 hover:text-rose-600 shrink-0"
+                          aria-label="Hapus jurnal"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                      {j.learning_outcome && (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">{j.learning_outcome}</p>
+                      )}
+                      {j.obstacles && (
+                        <p className="text-xs text-amber-700 dark:text-amber-400">
+                          {jType === 'Jurnal Mengajar' ? 'Kendala:' : 'Tindak Lanjut / Catatan:'}{' '}
+                          {j.obstacles}
+                        </p>
+                      )}
+                      {j.photo_file_id && (
+                        <JournalPhotoThumb
+                          fileId={j.photo_file_id}
+                          fileName={j.photo_name || `foto-jurnal-${j.id}.jpg`}
+                          title={j.topic}
+                          onZoom={(url) =>
+                            setLightboxPhoto({
+                              url,
+                              title: `${jType} · ${j.class_name} · ${j.topic}`,
+                              fileId: j.photo_file_id!,
+                              fileName: j.photo_name || `foto-jurnal-${j.id}.jpg`,
+                            })
+                          }
+                        />
+                      )}
+                    </article>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>

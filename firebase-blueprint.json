@@ -254,11 +254,15 @@
     },
     "TeachingJournal": {
       "title": "TeachingJournal",
-      "description": "Jurnal mengajar guru beserta dokumentasi foto kelas.",
+      "description": "Jurnal mengajar guru serta catatan kegiatan (rapat, pelatihan, MGMP, dinas luar) beserta dokumentasi foto.",
       "type": "object",
       "properties": {
         "numericId": { "type": "number" },
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activityType": {
+          "type": "string",
+          "enum": ["Jurnal Mengajar", "Rapat Bulanan", "Kegiatan Pelatihan", "MGMP", "Dinas Luar"]
+        },
         "classId": { "type": "number" },
         "className": { "type": "string", "maxLength": 40 },
         "date": { "type": "string", "minLength": 4, "maxLength": 20 },

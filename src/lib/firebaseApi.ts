@@ -50,6 +50,7 @@ import type {
   EffectiveWeek,
   ExamBlueprint,
   GradeRow,
+  JournalActivityType,
   LabDamageLog,
   LabGuide,
   LabInventoryItem,
@@ -67,6 +68,22 @@ import type {
   TeachingSchedule,
   User,
 } from '../types.ts';
+
+const JOURNAL_ACTIVITY_TYPES: JournalActivityType[] = [
+  'Jurnal Mengajar',
+  'Rapat Bulanan',
+  'Kegiatan Pelatihan',
+  'MGMP',
+  'Dinas Luar',
+];
+
+function normalizeJournalActivityType(val: unknown): JournalActivityType {
+  if (typeof val === 'string') {
+    const found = JOURNAL_ACTIVITY_TYPES.find((t) => t === val.trim());
+    if (found) return found;
+  }
+  return 'Jurnal Mengajar';
+}
 
 export interface AuthSessionPayload {
   token: string;
@@ -1737,11 +1754,16 @@ export async function firebaseApiFetch<T = unknown>(
       .map((d) => {
         const data = d.data();
         const cid = Number(data.classId || 0);
+        const activityType = normalizeJournalActivityType(data.activityType);
         const photoId = data.photoFileId ? Number(data.photoFileId) : null;
         return {
           id: Number(data.numericId || 0),
+          activity_type: activityType,
           class_id: cid,
-          class_name: classNameById.get(cid) || String(data.className || ''),
+          class_name:
+            cid > 0
+              ? classNameById.get(cid) || String(data.className || '')
+              : String(data.className || 'Umum / Non-Kelas'),
           date: String(data.date || ''),
           period_label: String(data.periodLabel || ''),
           topic: String(data.topic || ''),
@@ -2066,22 +2088,36 @@ export async function firebaseApiFetch<T = unknown>(
 
   if (pathname === '/teaching/journals' && method === 'POST') {
     const ctx = await requireSession('guru');
-    const classId = Number(body.class_id);
-    if (!teacherOwnsClass(ctx, classId)) {
+    const activityType = normalizeJournalActivityType(body.activity_type);
+    const rawClassId = Number(body.class_id || 0);
+    const isTeachingJournal = activityType === 'Jurnal Mengajar';
+
+    if (isTeachingJournal) {
+      if (!rawClassId || !teacherOwnsClass(ctx, rawClassId)) {
+        throw new Error('Akses ditolak. Anda tidak mengampu kelas tersebut.');
+      }
+    } else if (rawClassId > 0 && !teacherOwnsClass(ctx, rawClassId)) {
       throw new Error('Akses ditolak. Anda tidak mengampu kelas tersebut.');
     }
+
+    const classId = rawClassId > 0 ? rawClassId : 0;
     const date = asCleanStr(body.date, 20);
     const periodLabel = asCleanStr(body.period_label, 60);
     const topic = asCleanStr(body.topic, 300);
     const learningOutcome = asCleanStr(body.learning_outcome, 500);
-    const methodStr = asCleanStr(body.method, 120) || 'Diskusi & Tanya Jawab';
+    const methodStr =
+      asCleanStr(body.method, 120) || (isTeachingJournal ? 'Diskusi & Tanya Jawab' : activityType);
     const obstacles = asCleanStr(body.obstacles, 500);
     const followUp = asCleanStr(body.follow_up, 500);
     const status = body.status === 'Tertunda' ? 'Tertunda' : 'Terlaksana';
     const rawPhotoId = body.photo_file_id ? Number(body.photo_file_id) : null;
 
     if (!date || !periodLabel || !topic) {
-      throw new Error('Tanggal, jam ke-, dan materi pokok wajib diisi.');
+      throw new Error(
+        isTeachingJournal
+          ? 'Tanggal, jam pelajaran, dan materi pokok wajib diisi.'
+          : 'Tanggal, waktu/sesi, dan agenda atau nama kegiatan wajib diisi.'
+      );
     }
 
     let photoFileId: number | null = null;
@@ -2095,26 +2131,33 @@ export async function firebaseApiFetch<T = unknown>(
       photoName = String(f.originalName || '').slice(0, 200);
     }
 
-    const attSnap = await getTeacherOwnedDocs('attendances', ctx.uid);
-    const classDateAtt = attSnap.docs
-      .map((d) => d.data())
-      .filter((a) => Number(a.classId) === classId && String(a.date) === date);
+    let presentCount = 0;
+    let absentCount = 0;
+    if (classId > 0 && isTeachingJournal) {
+      const attSnap = await getTeacherOwnedDocs('attendances', ctx.uid);
+      const classDateAtt = attSnap.docs
+        .map((d) => d.data())
+        .filter((a) => Number(a.classId) === classId && String(a.date) === date);
+      presentCount =
+        body.present_count !== undefined
+          ? Math.max(0, Math.min(100, Math.round(asNum(body.present_count, 0))))
+          : classDateAtt.filter((a) => a.status === 'H').length;
+      absentCount =
+        body.absent_count !== undefined
+          ? Math.max(0, Math.min(100, Math.round(asNum(body.absent_count, 0))))
+          : classDateAtt.filter((a) => a.status !== 'H').length;
+    }
 
-    const presentCount =
-      body.present_count !== undefined
-        ? Math.max(0, Math.min(100, Math.round(asNum(body.present_count, 0))))
-        : classDateAtt.filter((a) => a.status === 'H').length;
-    const absentCount =
-      body.absent_count !== undefined
-        ? Math.max(0, Math.min(100, Math.round(asNum(body.absent_count, 0))))
-        : classDateAtt.filter((a) => a.status !== 'H').length;
-
-    const className = ctx.classes.find((c) => c.id === classId)?.name || '';
+    const className =
+      classId > 0
+        ? ctx.classes.find((c) => c.id === classId)?.name || ''
+        : 'Umum / Non-Kelas';
     const numericId = nextNumericId();
     try {
       await setDoc(doc(db, 'teachingJournals', `jrn_${numericId}`), {
         numericId,
         ownerUid: ctx.uid,
+        activityType,
         classId,
         className: className.slice(0, 40),
         date,
@@ -2335,13 +2378,18 @@ export async function firebaseApiFetch<T = unknown>(
       const dateStr = String(data.date || '');
       if (/^\d{4}/.test(dateStr)) yearSet.add(dateStr.slice(0, 4));
       const cid = Number(data.classId || 0);
+      const activityType = normalizeJournalActivityType(data.activityType);
       if (classId && cid !== classId) continue;
       if (!matchesPeriod(dateStr)) continue;
       const photoId = data.photoFileId ? Number(data.photoFileId) : null;
       journals.push({
         id: Number(data.numericId || 0),
+        activity_type: activityType,
         class_id: cid,
-        class_name: classNameById.get(cid) || String(data.className || ''),
+        class_name:
+          cid > 0
+            ? classNameById.get(cid) || String(data.className || '')
+            : String(data.className || 'Umum / Non-Kelas'),
         date: dateStr,
         period_label: String(data.periodLabel || ''),
         topic: String(data.topic || ''),

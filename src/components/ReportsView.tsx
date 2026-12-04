@@ -24,6 +24,7 @@ import type {
   ClassItem,
   CurriculumDoc,
   GradeRow,
+  JournalActivityType,
   LabInventoryItem,
   StudentAttendanceRecap,
   TeacherDocument,
@@ -64,6 +65,29 @@ const MONTH_NAMES = [
   'November',
   'Desember',
 ];
+
+const JOURNAL_ACTIVITY_OPTIONS: JournalActivityType[] = [
+  'Jurnal Mengajar',
+  'Rapat Bulanan',
+  'Kegiatan Pelatihan',
+  'MGMP',
+  'Dinas Luar',
+];
+
+function getJournalBadgeClass(type?: JournalActivityType): string {
+  switch (type) {
+    case 'Rapat Bulanan':
+      return 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800';
+    case 'Kegiatan Pelatihan':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800';
+    case 'MGMP':
+      return 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800';
+    case 'Dinas Luar':
+      return 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800';
+    default:
+      return 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800';
+  }
+}
 
 function formatMonthLabel(ym: string): string {
   const [y, m] = ym.split('-');
@@ -140,6 +164,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
   );
   const [recapYear, setRecapYear] = useState<string>(String(now.getFullYear()));
   const [recapClassId, setRecapClassId] = useState<number>(0); // 0 = Semua Kelas
+  const [recapActivityType, setRecapActivityType] = useState<'Semua' | JournalActivityType>('Semua');
   const [recapSection, setRecapSection] = useState<RecapSection>('journals');
   const [recapSearch, setRecapSearch] = useState<string>('');
 
@@ -226,13 +251,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
   };
 
   const q = recapSearch.trim().toLowerCase();
-  const filteredRecapJournals = recapJournals.filter((j) =>
-    !q
-      ? true
-      : j.topic.toLowerCase().includes(q) ||
-        j.class_name.toLowerCase().includes(q) ||
-        j.method.toLowerCase().includes(q)
-  );
+  const filteredRecapJournals = recapJournals.filter((j) => {
+    const jType = j.activity_type || 'Jurnal Mengajar';
+    if (recapActivityType !== 'Semua' && jType !== recapActivityType) return false;
+    if (!q) return true;
+    return (
+      j.topic.toLowerCase().includes(q) ||
+      j.class_name.toLowerCase().includes(q) ||
+      j.method.toLowerCase().includes(q) ||
+      jType.toLowerCase().includes(q)
+    );
+  });
   const filteredRecapStudents = recapStudents.filter((s) =>
     !q
       ? true
@@ -331,21 +360,27 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
     setError(null);
     try {
       const target = filteredRecapJournals;
-      const headers = ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Hadir', 'Absen', 'Status', 'Foto Dokumentasi'];
-      const rows = target.map((j) => [
-        j.date,
-        j.class_name,
-        j.period_label,
-        j.topic,
-        j.present_count,
-        j.absent_count,
-        j.status,
-        j.photo_name || 'Tidak ada foto',
-      ]);
-      const title = `Rekap Jurnal Mengajar (${periodLabel}) — ${user.subject_name}`;
-      const subtitle = `Guru: ${user.name} · Kelas: ${recapClassName}`;
+      const headers = ['Tanggal', 'Jenis Kegiatan', 'Kelas / Lingkup', 'Waktu/Jam', 'Materi / Agenda', 'Hadir', 'Absen', 'Status', 'Foto Dokumentasi'];
+      const rows = target.map((j) => {
+        const jType = j.activity_type || 'Jurnal Mengajar';
+        return [
+          j.date,
+          jType,
+          j.class_name,
+          j.period_label,
+          j.topic,
+          jType === 'Jurnal Mengajar' ? j.present_count : '-',
+          jType === 'Jurnal Mengajar' ? j.absent_count : '-',
+          j.status,
+          j.photo_name || 'Tidak ada foto',
+        ];
+      });
+      const title = `Rekap Jurnal & Kegiatan (${periodLabel}) — ${user.subject_name}`;
+      const subtitle = `Guru: ${user.name} · Kelas: ${recapClassName}${
+        recapActivityType !== 'Semua' ? ` · Jenis: ${recapActivityType}` : ''
+      }`;
       const notes = [
-        `Total Jurnal: ${target.length} pertemuan · Dokumentasi Foto: ${
+        `Total Catatan: ${target.length} entri · Dokumentasi Foto: ${
           target.filter((j) => Boolean(j.photo_file_id)).length
         } foto`,
         `Rekap Kehadiran Periode: Hadir ${periodAttTotals.hadir} · Sakit ${periodAttTotals.sakit} · Izin ${periodAttTotals.izin} · Alpa ${periodAttTotals.alpa} (${periodAttPct}% Hadir)`,
@@ -354,10 +389,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
       if (format === 'excel') {
         exportToExcel(
           `rekap_jurnal_${periodSlug}.xlsx`,
-          'Jurnal Mengajar',
-          ['Tanggal', 'Kelas', 'Jam', 'Materi Pokok', 'Metode', 'Hadir', 'Absen', 'Status', 'Kendala', 'Foto Dokumentasi'],
+          'Jurnal & Kegiatan',
+          ['Tanggal', 'Jenis Kegiatan', 'Kelas / Lingkup', 'Waktu/Jam', 'Materi / Agenda', 'Metode / Lokasi', 'Hadir', 'Absen', 'Status', 'Hasil / Kendala', 'Foto Dokumentasi'],
           target.map((j) => [
             j.date,
+            j.activity_type || 'Jurnal Mengajar',
             j.class_name,
             j.period_label,
             j.topic,
@@ -365,7 +401,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
             j.present_count,
             j.absent_count,
             j.status,
-            j.obstacles || '-',
+            j.obstacles || j.learning_outcome || '-',
             j.photo_name || 'Tidak ada foto',
           ]),
           { title, subtitle }
@@ -772,6 +808,24 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
             </select>
           </div>
 
+          <div>
+            <label className="block text-xs font-medium text-slate-500 mb-1">Jenis Jurnal</label>
+            <select
+              value={recapActivityType}
+              onChange={(e) =>
+                setRecapActivityType(e.target.value as 'Semua' | JournalActivityType)
+              }
+              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-medium"
+            >
+              <option value="Semua">Semua Jenis</option>
+              {JOURNAL_ACTIVITY_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="flex-1 min-w-[200px]">
             <label className="block text-xs font-medium text-slate-500 mb-1">Cari Data</label>
             <div className="relative">
@@ -780,7 +834,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
                 type="text"
                 value={recapSearch}
                 onChange={(e) => setRecapSearch(e.target.value)}
-                placeholder="Cari materi, nama siswa, NIS, atau kelas..."
+                placeholder="Cari materi, agenda, nama siswa, atau kelas..."
                 className="w-full min-h-[38px] pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
               />
             </div>
@@ -888,9 +942,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-xs text-slate-500">
                   <th className="py-2.5 pr-2 w-9">No</th>
                   <th className="py-2.5 px-2">Tanggal</th>
-                  <th className="py-2.5 px-2">Kelas</th>
-                  <th className="py-2.5 px-2">Jam</th>
-                  <th className="py-2.5 px-2">Materi Pokok & Catatan</th>
+                  <th className="py-2.5 px-2">Jenis & Kelas</th>
+                  <th className="py-2.5 px-2">Waktu/Jam</th>
+                  <th className="py-2.5 px-2">Materi / Agenda & Catatan</th>
                   <th className="py-2.5 px-2 text-center">Hadir / Absen</th>
                   <th className="py-2.5 px-2">Status</th>
                   <th className="py-2.5 pl-2 text-center w-36">Foto Dokumentasi</th>
@@ -900,59 +954,81 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
                 {filteredRecapJournals.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-8 text-center text-xs text-slate-500">
-                      Belum ada jurnal mengajar pada {periodLabel} ({recapClassName}).
+                      Belum ada catatan jurnal pada {periodLabel} ({recapClassName}).
                     </td>
                   </tr>
                 ) : (
-                  filteredRecapJournals.map((j, idx) => (
-                    <tr key={j.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 align-middle">
-                      <td className="py-3 pr-2 font-mono tabular-nums text-xs text-slate-500">{idx + 1}</td>
-                      <td className="py-3 px-2 font-mono tabular-nums text-xs whitespace-nowrap">{j.date}</td>
-                      <td className="py-3 px-2 font-medium whitespace-nowrap">{j.class_name}</td>
-                      <td className="py-3 px-2 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                        {j.period_label}
-                      </td>
-                      <td className="py-3 px-2 min-w-[200px]">
-                        <p className="font-medium text-slate-900 dark:text-slate-100">{j.topic}</p>
-                        {j.method && (
-                          <p className="text-[11px] text-slate-500 mt-0.5">Metode: {j.method}</p>
-                        )}
-                        {j.obstacles && (
-                          <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
-                            Kendala: {j.obstacles}
+                  filteredRecapJournals.map((j, idx) => {
+                    const jType = j.activity_type || 'Jurnal Mengajar';
+                    return (
+                      <tr key={j.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 align-middle">
+                        <td className="py-3 pr-2 font-mono tabular-nums text-xs text-slate-500">{idx + 1}</td>
+                        <td className="py-3 px-2 font-mono tabular-nums text-xs whitespace-nowrap">{j.date}</td>
+                        <td className="py-3 px-2 whitespace-nowrap">
+                          <span
+                            className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md border ${getJournalBadgeClass(
+                              jType
+                            )}`}
+                          >
+                            {jType}
+                          </span>
+                          <p className="text-xs font-medium text-slate-800 dark:text-slate-200 mt-1">
+                            {j.class_name}
                           </p>
-                        )}
-                      </td>
-                      <td className="py-3 px-2 text-center font-mono tabular-nums text-xs whitespace-nowrap">
-                        <span className="text-emerald-600 font-semibold">{j.present_count} H</span>
-                        <span className="text-slate-400 mx-1">/</span>
-                        <span className="text-rose-600 font-semibold">{j.absent_count} TH</span>
-                      </td>
-                      <td className="py-3 px-2 whitespace-nowrap">
-                        <span
-                          className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md ${
-                            j.status === 'Terlaksana'
-                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                              : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
-                          }`}
-                        >
-                          {j.status}
-                        </span>
-                      </td>
-                      <td className="py-3 pl-2 text-center">
-                        {j.photo_file_id ? (
-                          <ReportJournalPhotoThumb
-                            fileId={j.photo_file_id}
-                            fileName={j.photo_name || 'Dokumentasi.jpg'}
-                            topic={j.topic}
-                            onZoom={setLightboxPhoto}
-                          />
-                        ) : (
-                          <span className="text-[11px] text-slate-400 italic">Tidak ada foto</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
+                        </td>
+                        <td className="py-3 px-2 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                          {j.period_label}
+                        </td>
+                        <td className="py-3 px-2 min-w-[200px]">
+                          <p className="font-medium text-slate-900 dark:text-slate-100">{j.topic}</p>
+                          {j.method && (
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              {jType === 'Jurnal Mengajar' ? 'Metode:' : 'Lokasi/Penyelenggara:'} {j.method}
+                            </p>
+                          )}
+                          {j.obstacles && (
+                            <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
+                              {jType === 'Jurnal Mengajar' ? 'Kendala:' : 'Catatan:'} {j.obstacles}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-3 px-2 text-center font-mono tabular-nums text-xs whitespace-nowrap">
+                          {jType === 'Jurnal Mengajar' ? (
+                            <>
+                              <span className="text-emerald-600 font-semibold">{j.present_count} H</span>
+                              <span className="text-slate-400 mx-1">/</span>
+                              <span className="text-rose-600 font-semibold">{j.absent_count} TH</span>
+                            </>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-2 whitespace-nowrap">
+                          <span
+                            className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md ${
+                              j.status === 'Terlaksana'
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                            }`}
+                          >
+                            {j.status}
+                          </span>
+                        </td>
+                        <td className="py-3 pl-2 text-center">
+                          {j.photo_file_id ? (
+                            <ReportJournalPhotoThumb
+                              fileId={j.photo_file_id}
+                              fileName={j.photo_name || 'Dokumentasi.jpg'}
+                              topic={j.topic}
+                              onZoom={setLightboxPhoto}
+                            />
+                          ) : (
+                            <span className="text-[11px] text-slate-400 italic">Tidak ada foto</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

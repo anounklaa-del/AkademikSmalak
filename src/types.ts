@@ -152,8 +152,16 @@ export interface CurriculumDoc {
   updated_at: string;
 }
 
+export type JournalActivityType =
+  | 'Jurnal Mengajar'
+  | 'Rapat Bulanan'
+  | 'Kegiatan Pelatihan'
+  | 'MGMP'
+  | 'Dinas Luar';
+
 export interface TeachingJournal {
   id: number;
+  activity_type?: JournalActivityType;
   class_id: number;
   class_name: string;
   date: string;
