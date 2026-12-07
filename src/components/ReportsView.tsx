@@ -293,7 +293,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
     setError(null);
     try {
       const res = await apiFetch<{ rows: GradeRow[] }>(`/grading/scores?class_id=${selectedClassId}`);
-      const headers = ['NIS', 'Nama Siswa', 'T1', 'T2', 'T3', 'UH', 'UTS', 'N. Akhir', 'Predikat', 'Status'];
+      const headers = ['NIS', 'Nama Siswa', 'T1', 'T2', 'T3', 'UTS', 'UAS', 'N. Akhir', 'Predikat', 'Status'];
       const rows = res.rows.map((g) => [
         g.nis,
         g.student_name,
@@ -709,20 +709,22 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl w-fit">
+          <div className="inline-flex items-center border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-slate-50 dark:bg-slate-950">
             {[
               { id: 'month' as const, label: 'Per Bulan' },
               { id: 'semester' as const, label: 'Per Semester' },
               { id: 'year' as const, label: 'Per Tahun' },
-            ].map((tab) => (
+            ].map((tab, idx) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setPeriodMode(tab.id)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                className={`px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  idx > 0 ? 'border-l border-slate-200 dark:border-slate-700' : ''
+                } ${
                   periodMode === tab.id
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
                 }`}
               >
                 {tab.label}
@@ -884,7 +886,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
 
         {/* Section Tabs + Action Export */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl w-fit">
+          <div className="flex flex-wrap items-center border-b border-slate-200 dark:border-slate-800 gap-1">
             {[
               { id: 'journals' as const, label: `Jurnal & Foto (${filteredRecapJournals.length})` },
               { id: 'students' as const, label: `Kehadiran Per Siswa (${filteredRecapStudents.length})` },
@@ -894,10 +896,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, classes }) => {
                 key={s.id}
                 type="button"
                 onClick={() => setRecapSection(s.id)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap -mb-px ${
                   recapSection === s.id
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    ? 'border-[var(--accent)] text-[var(--accent)]'
+                    : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 {s.label}

@@ -1,10 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Paperclip, Search, Trash2, Upload } from 'lucide-react';
+import {
+  Award,
+  BookOpen,
+  Download,
+  FileText,
+  FolderOpen,
+  GraduationCap,
+  Paperclip,
+  Search,
+  Trash2,
+  TrendingUp,
+  Upload,
+} from 'lucide-react';
 import { apiFetch, downloadProtectedFile, uploadFileToServer } from '../lib/api.ts';
 import { useRealtimeRefresh } from '../lib/realtime.ts';
 import { exportToExcel, exportToPDF, exportToWord, printDocument } from '../lib/exportUtils.ts';
 import type { TeacherDocument, User } from '../types.ts';
 import { ExportButtons } from './ExportButtons.tsx';
+import { SectionMenu } from './SectionMenu.tsx';
 
 interface DocumentsViewProps {
   user: User;
@@ -112,81 +125,130 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ user }) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-fit">
-          {(['Semua', 'SK Tugas', 'Refleksi Mengajar', 'Dokumen Kinerja', 'Sertifikat'] as const).map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setCatFilter(c)}
-              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                catFilter === c
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-
-        <ExportButtons
-          compact
-          onPrint={() =>
-            printDocument({
-              title: `Portofolio & Dokumen Guru — ${user.name}`,
-              subtitle: `Mata Pelajaran: ${user.subject_name} · Filter: ${catFilter}`,
-              headers: ['Kategori', 'Judul', 'Tanggal', 'Status', 'Catatan'],
-              rows: filtered.map((d) => [d.category, d.title, d.doc_date, d.status, d.notes]),
-              signer: {
-                role: `Guru ${user.subject_name || 'Mata Pelajaran'}`,
-                name: user.name,
-                nip: user.nip,
+      <SectionMenu
+        title="Menu Pengembangan Diri & Portofolio"
+        subtitle={user.name}
+        icon={TrendingUp}
+        activeId={catFilter}
+        onChange={setCatFilter}
+        groups={[
+          {
+            id: 'arsip_umum',
+            label: 'Arsip & Penugasan',
+            items: [
+              {
+                id: 'Semua',
+                label: 'Semua Dokumen',
+                description: 'Seluruh arsip portofolio',
+                icon: FolderOpen,
+                badge: docs.length,
+                tone: 'slate',
+                motif: 'all',
               },
-            })
-          }
-          onExcel={() =>
-            exportToExcel(
-              'dokumen_guru.xlsx',
-              'Dokumen Guru',
-              ['Kategori', 'Judul', 'Tanggal', 'Status', 'Catatan'],
-              filtered.map((d) => [d.category, d.title, d.doc_date, d.status, d.notes]),
-              { title: `Portofolio & Dokumen Guru — ${user.name}`, subtitle: `Mapel: ${user.subject_name}` }
-            )
-          }
-          onWord={() =>
-            void exportToWord(
-              'dokumen_guru.docx',
-              `Portofolio & Dokumen Guru — ${user.name}`,
-              `Mata Pelajaran: ${user.subject_name}`,
-              ['Kategori', 'Judul', 'Tanggal', 'Status', 'Catatan'],
-              filtered.map((d) => [d.category, d.title, d.doc_date, d.status, d.notes]),
-              undefined,
               {
-                role: `Guru ${user.subject_name || 'Mata Pelajaran'}`,
-                name: user.name,
-                nip: user.nip,
-              }
-            )
-          }
-          onPdf={() =>
-            exportToPDF(
-              'dokumen_guru.pdf',
-              `Portofolio & Dokumen Guru — ${user.name}`,
-              `Mata Pelajaran: ${user.subject_name}`,
-              ['Kategori', 'Judul', 'Tanggal', 'Status', 'Catatan'],
-              filtered.map((d) => [d.category, d.title, d.doc_date, d.status, d.notes]),
+                id: 'SK Tugas',
+                label: 'SK Tugas',
+                description: 'Surat keputusan & penugasan',
+                icon: FileText,
+                badge: docs.filter((d) => d.category === 'SK Tugas').length,
+                tone: 'indigo',
+                motif: 'folder',
+              },
+            ],
+          },
+          {
+            id: 'kinerja_profesi',
+            label: 'Kinerja & Sertifikasi',
+            items: [
               {
+                id: 'Refleksi Mengajar',
+                label: 'Refleksi Mengajar',
+                description: 'Evaluasi & catatan diri',
+                icon: BookOpen,
+                badge: docs.filter((d) => d.category === 'Refleksi Mengajar').length,
+                tone: 'sky',
+                motif: 'book',
+              },
+              {
+                id: 'Dokumen Kinerja',
+                label: 'Dokumen Kinerja',
+                description: 'PKG, SKP & bukti karya',
+                icon: Award,
+                badge: docs.filter((d) => d.category === 'Dokumen Kinerja').length,
+                tone: 'emerald',
+                motif: 'award',
+              },
+              {
+                id: 'Sertifikat',
+                label: 'Sertifikat',
+                description: 'Pelatihan, seminar & diklat',
+                icon: GraduationCap,
+                badge: docs.filter((d) => d.category === 'Sertifikat').length,
+                tone: 'amber',
+                motif: 'certificate',
+              },
+            ],
+          },
+        ]}
+        rightSlot={
+          <ExportButtons
+            compact
+            onPrint={() =>
+              printDocument({
+                title: `Portofolio & Dokumen Guru — ${user.name}`,
+                subtitle: `Mata Pelajaran: ${user.subject_name} · Filter: ${catFilter}`,
+                headers: ['Kategori', 'Judul', 'Tanggal', 'Status', 'Catatan'],
+                rows: filtered.map((d) => [d.category, d.title, d.doc_date, d.status, d.notes]),
                 signer: {
                   role: `Guru ${user.subject_name || 'Mata Pelajaran'}`,
                   name: user.name,
                   nip: user.nip,
                 },
-              }
-            )
-          }
-        />
-      </div>
+              })
+            }
+            onExcel={() =>
+              exportToExcel(
+                'dokumen_guru.xlsx',
+                'Dokumen Guru',
+                ['Kategori', 'Judul', 'Tanggal', 'Status', 'Catatan'],
+                filtered.map((d) => [d.category, d.title, d.doc_date, d.status, d.notes]),
+                { title: `Portofolio & Dokumen Guru — ${user.name}`, subtitle: `Mapel: ${user.subject_name}` }
+              )
+            }
+            onWord={() =>
+              void exportToWord(
+                'dokumen_guru.docx',
+                `Portofolio & Dokumen Guru — ${user.name}`,
+                `Mata Pelajaran: ${user.subject_name}`,
+                ['Kategori', 'Judul', 'Tanggal', 'Status', 'Catatan'],
+                filtered.map((d) => [d.category, d.title, d.doc_date, d.status, d.notes]),
+                undefined,
+                {
+                  role: `Guru ${user.subject_name || 'Mata Pelajaran'}`,
+                  name: user.name,
+                  nip: user.nip,
+                }
+              )
+            }
+            onPdf={() =>
+              exportToPDF(
+                'dokumen_guru.pdf',
+                `Portofolio & Dokumen Guru — ${user.name}`,
+                `Mata Pelajaran: ${user.subject_name}`,
+                ['Kategori', 'Judul', 'Tanggal', 'Status', 'Catatan'],
+                filtered.map((d) => [d.category, d.title, d.doc_date, d.status, d.notes]),
+                {
+                  signer: {
+                    role: `Guru ${user.subject_name || 'Mata Pelajaran'}`,
+                    name: user.name,
+                    nip: user.nip,
+                  },
+                }
+              )
+            }
+          />
+        }
+      />
 
       {error && (
         <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300">

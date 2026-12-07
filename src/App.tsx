@@ -256,33 +256,77 @@ export default function App() {
       .catch(() => setPendingTasks([]));
   }, [user?.id, user?.role]);
 
-  const navItems = useMemo(() => {
+  const navGroups = useMemo(() => {
     if (!user) return [];
     if (user.role === 'admin') {
       return [
-        { id: 'dashboard' as NavTabId, label: 'Dashboard', icon: Home },
-        { id: 'admin-guru' as NavTabId, label: 'Data Guru', icon: Users },
-        { id: 'admin-siswa' as NavTabId, label: 'Kelas & Siswa', icon: ClipboardCheck },
-        { id: 'admin-mapel' as NavTabId, label: 'Mata Pelajaran', icon: BookOpen },
-        { id: 'admin-tahun' as NavTabId, label: 'Tahun Ajaran', icon: CalendarClock },
-        { id: 'pengaturan' as NavTabId, label: 'Pengaturan', icon: Settings },
+        {
+          id: 'utama',
+          label: 'Utama',
+          items: [{ id: 'dashboard' as NavTabId, label: 'Dashboard', icon: Home }],
+        },
+        {
+          id: 'master',
+          label: 'Master Data Sekolah',
+          items: [
+            { id: 'admin-guru' as NavTabId, label: 'Data Guru', icon: Users },
+            { id: 'admin-siswa' as NavTabId, label: 'Kelas & Siswa', icon: ClipboardCheck },
+            { id: 'admin-mapel' as NavTabId, label: 'Mata Pelajaran', icon: BookOpen },
+            { id: 'admin-tahun' as NavTabId, label: 'Tahun Ajaran', icon: CalendarClock },
+          ],
+        },
+        {
+          id: 'sistem',
+          label: 'Sistem',
+          items: [{ id: 'pengaturan' as NavTabId, label: 'Pengaturan', icon: Settings }],
+        },
       ];
     }
-    const items: Array<{ id: NavTabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-      { id: 'dashboard', label: 'Dashboard', icon: Home },
+
+    const teachingItems: Array<{
+      id: NavTabId;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+    }> = [
       { id: 'perencanaan', label: 'Perencanaan', icon: BookOpen },
       { id: 'pelaksanaan', label: 'Administrasi Mengajar', icon: ClipboardCheck },
-      { id: 'penilaian', label: 'Penilaian & Ujian', icon: GraduationCap },
       { id: 'kehadiran', label: 'Kehadiran & Sikap', icon: Clock },
     ];
     if (user.has_lab) {
-      items.push({ id: 'praktikum', label: 'Praktikum Lab', icon: FlaskConical });
+      teachingItems.push({ id: 'praktikum', label: 'Praktikum Lab', icon: FlaskConical });
     }
-    items.push({ id: 'dokumen', label: 'Pengembangan Diri', icon: TrendingUp });
-    items.push({ id: 'laporan', label: 'Laporan', icon: FileText });
-    items.push({ id: 'pengaturan', label: 'Pengaturan', icon: Settings });
-    return items;
+
+    return [
+      {
+        id: 'utama',
+        label: 'Utama',
+        items: [{ id: 'dashboard' as NavTabId, label: 'Dashboard', icon: Home }],
+      },
+      {
+        id: 'mengajar',
+        label: 'Kegiatan Mengajar',
+        items: teachingItems,
+      },
+      {
+        id: 'evaluasi',
+        label: 'Penilaian & Laporan',
+        items: [
+          { id: 'penilaian' as NavTabId, label: 'Penilaian & Ujian', icon: GraduationCap },
+          { id: 'laporan' as NavTabId, label: 'Laporan & Rekap', icon: FileText },
+        ],
+      },
+      {
+        id: 'portofolio',
+        label: 'Portofolio & Sistem',
+        items: [
+          { id: 'dokumen' as NavTabId, label: 'Pengembangan Diri', icon: TrendingUp },
+          { id: 'pengaturan' as NavTabId, label: 'Pengaturan', icon: Settings },
+        ],
+      },
+    ];
   }, [user]);
+
+  const navItems = useMemo(() => navGroups.flatMap((g) => g.items), [navGroups]);
 
   const handleNavigate = (tab: string, subTab?: string, classId?: number) => {
     if (tab === 'admin') {
@@ -346,28 +390,39 @@ export default function App() {
           )}
         </div>
 
-        {/* Navigation Links */}
-        <nav className="flex-1 px-3 py-1 space-y-1 overflow-y-auto" aria-label="Menu utama">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNavigate(item.id)}
-                title={sidebarCollapsed ? item.label : undefined}
-                className={`w-full min-h-[40px] px-3.5 py-2 rounded-lg text-[13px] font-medium flex items-center gap-3 transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-gradient-to-r from-[#0D6EFD] to-[#2563EB] text-white font-semibold shadow-sm'
-                    : 'text-slate-200 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-              </button>
-            );
-          })}
+        {/* Navigation Links Grouped */}
+        <nav className="flex-1 px-3 py-1 space-y-3 overflow-y-auto" aria-label="Menu utama">
+          {navGroups.map((group, gIdx) => (
+            <div key={group.id} className={gIdx > 0 && sidebarCollapsed ? 'pt-2 border-t border-white/10' : ''}>
+              {!sidebarCollapsed && (
+                <p className="px-3 pb-1.5 pt-0.5 text-[11px] font-semibold text-sky-200/70">
+                  {group.label}
+                </p>
+              )}
+              <div className="space-y-1">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleNavigate(item.id)}
+                      title={sidebarCollapsed ? item.label : undefined}
+                      className={`w-full min-h-[38px] px-3.5 py-2 rounded-lg text-[13px] font-medium flex items-center gap-3 transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-gradient-to-r from-[#0D6EFD] to-[#2563EB] text-white font-semibold shadow-sm'
+                          : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
         {/* Bottom School Building Graphic & Slogan + Logout (Matches attached menu image) */}
@@ -734,24 +789,29 @@ export default function App() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="space-y-1 max-h-[65vh] overflow-y-auto">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleNavigate(item.id)}
-                    className={`w-full min-h-[44px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-medium ${
-                      active ? 'bg-[#0D6EFD] text-white font-semibold' : 'text-slate-100 hover:bg-white/10'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+            <div className="space-y-4 max-h-[65vh] overflow-y-auto pr-1">
+              {navGroups.map((group) => (
+                <div key={group.id} className="space-y-1">
+                  <p className="px-3 text-[11px] font-semibold text-sky-200/75">{group.label}</p>
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleNavigate(item.id)}
+                        className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-medium ${
+                          active ? 'bg-[#0D6EFD] text-white font-semibold' : 'text-slate-100 hover:bg-white/10'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
           </div>
         </div>

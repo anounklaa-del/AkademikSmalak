@@ -1,5 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Edit3, Paperclip, Plus, Search, Trash2, Upload } from 'lucide-react';
+import {
+  Award,
+  BookOpen,
+  Calendar,
+  CalendarDays,
+  CalendarRange,
+  Download,
+  Edit3,
+  ListChecks,
+  Paperclip,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { apiFetch, downloadProtectedFile, uploadFileToServer } from '../lib/api.ts';
 import { useRealtimeRefresh } from '../lib/realtime.ts';
 import { exportToExcel, exportToPDF, exportToWord, printDocument } from '../lib/exportUtils.ts';
@@ -11,6 +25,7 @@ import type {
   User,
 } from '../types.ts';
 import { ExportButtons } from './ExportButtons.tsx';
+import { SectionMenu } from './SectionMenu.tsx';
 
 interface PlanningViewProps {
   user: User;
@@ -325,80 +340,126 @@ export const PlanningView: React.FC<PlanningViewProps> = ({ user, initialSubTab 
 
   return (
     <div className="space-y-6">
-      {/* Sub-navigation */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-          {[
-            { id: 'kalender', label: 'Kalender Pendidikan' },
-            { id: 'minggu', label: 'Minggu Efektif' },
-            { id: 'cptpatp', label: 'CP · TP · ATP' },
-            { id: 'protapromes', label: 'Prota & Promes' },
-            { id: 'modul', label: 'Modul Ajar / RPP' },
-            { id: 'kktp', label: 'KKTP' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id as PlanningSubTab)}
-              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                subTab === t.id
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {subTab !== 'kalender' && subTab !== 'minggu' && (
-          <ExportButtons
-            compact
-            onPrint={() =>
-              printDocument({
-                title: `${tabTitleMap[subTab] || 'Perangkat Perencanaan'} — ${user.subject_name}`,
-                subtitle: `Disusun oleh: ${user.name}`,
-                headers: ['Jenis', 'Kode', 'Kelas/Fase', 'Judul', 'Status', 'Tenggat', 'Ringkasan'],
-                rows: exportDocsRows,
-                signer,
-              })
-            }
-            onExcel={() =>
-              exportToExcel(
-                `perencanaan_${subTab}.xlsx`,
-                'Perencanaan',
-                ['Jenis', 'Kode', 'Kelas/Fase', 'Judul', 'Status', 'Tenggat', 'Ringkasan'],
-                exportDocsRows,
-                {
+      <SectionMenu
+        title="Menu Perencanaan Pembelajaran"
+        subtitle={`Mata Pelajaran ${user.subject_name}`}
+        icon={BookOpen}
+        activeId={subTab}
+        onChange={setSubTab}
+        groups={[
+          {
+            id: 'waktu',
+            label: 'Kalender & Waktu Belajar',
+            items: [
+              {
+                id: 'kalender',
+                label: 'Kalender Pendidikan',
+                description: 'Agenda & hari libur',
+                icon: Calendar,
+                badge: calendars.length,
+                tone: 'sky',
+                motif: 'calendar',
+              },
+              {
+                id: 'minggu',
+                label: 'Minggu Efektif',
+                description: 'Hitung pekan belajar',
+                icon: CalendarDays,
+                badge: weeks.length,
+                tone: 'teal',
+                motif: 'weeks',
+              },
+            ],
+          },
+          {
+            id: 'kurikulum',
+            label: 'Perangkat Kurikulum & Ajar',
+            items: [
+              {
+                id: 'cptpatp',
+                label: 'CP · TP · ATP',
+                description: 'Capaian & alur tujuan',
+                icon: ListChecks,
+                tone: 'indigo',
+                motif: 'target',
+              },
+              {
+                id: 'protapromes',
+                label: 'Prota & Promes',
+                description: 'Program tahunan & semester',
+                icon: CalendarRange,
+                tone: 'violet',
+                motif: 'range',
+              },
+              {
+                id: 'modul',
+                label: 'Modul Ajar / RPP',
+                description: 'Rencana pembelajaran',
+                icon: BookOpen,
+                tone: 'emerald',
+                motif: 'book',
+              },
+              {
+                id: 'kktp',
+                label: 'KKTP',
+                description: 'Kriteria ketercapaian',
+                icon: Award,
+                tone: 'amber',
+                motif: 'award',
+              },
+            ],
+          },
+        ]}
+        rightSlot={
+          subTab !== 'kalender' && subTab !== 'minggu' ? (
+            <ExportButtons
+              compact
+              onPrint={() =>
+                printDocument({
                   title: `${tabTitleMap[subTab] || 'Perangkat Perencanaan'} — ${user.subject_name}`,
-                  subtitle: `Guru: ${user.name}`,
-                }
-              )
-            }
-            onWord={() =>
-              void exportToWord(
-                `perencanaan_${subTab}.docx`,
-                `${tabTitleMap[subTab] || 'Perangkat Perencanaan'} (${user.subject_name})`,
-                `Guru: ${user.name}`,
-                ['Jenis', 'Kode', 'Kelas', 'Judul', 'Status', 'Ringkasan'],
-                exportDocsRows.map((r) => [r[0], r[1], r[2], r[3], r[4], r[6]]),
-                undefined,
-                signer
-              )
-            }
-            onPdf={() =>
-              exportToPDF(
-                `perencanaan_${subTab}.pdf`,
-                `${tabTitleMap[subTab] || 'Perangkat Perencanaan'} — ${user.subject_name}`,
-                `Disusun oleh ${user.name}`,
-                ['Jenis', 'Kode', 'Kelas', 'Judul', 'Status', 'Tenggat'],
-                exportDocsRows.map((r) => r.slice(0, 6)),
-                { signer }
-              )
-            }
-          />
-        )}
-      </div>
+                  subtitle: `Disusun oleh: ${user.name}`,
+                  headers: ['Jenis', 'Kode', 'Kelas/Fase', 'Judul', 'Status', 'Tenggat', 'Ringkasan'],
+                  rows: exportDocsRows,
+                  signer,
+                })
+              }
+              onExcel={() =>
+                exportToExcel(
+                  `perencanaan_${subTab}.xlsx`,
+                  'Perencanaan',
+                  ['Jenis', 'Kode', 'Kelas/Fase', 'Judul', 'Status', 'Tenggat', 'Ringkasan'],
+                  exportDocsRows,
+                  {
+                    title: `${tabTitleMap[subTab] || 'Perangkat Perencanaan'} — ${user.subject_name}`,
+                    subtitle: `Guru: ${user.name}`,
+                  }
+                )
+              }
+              onWord={() =>
+                void exportToWord(
+                  `perencanaan_${subTab}.docx`,
+                  `${tabTitleMap[subTab] || 'Perangkat Perencanaan'} (${user.subject_name})`,
+                  `Guru: ${user.name}`,
+                  ['Jenis', 'Kode', 'Kelas', 'Judul', 'Status', 'Ringkasan'],
+                  exportDocsRows.map((r) => [r[0], r[1], r[2], r[3], r[4], r[6]]),
+                  undefined,
+                  signer
+                )
+              }
+              onPdf={() =>
+                exportToPDF(
+                  `perencanaan_${subTab}.pdf`,
+                  `${tabTitleMap[subTab] || 'Perangkat Perencanaan'} — ${user.subject_name}`,
+                  `Disusun oleh ${user.name}`,
+                  ['Jenis', 'Kode', 'Kelas', 'Judul', 'Status', 'Tenggat'],
+                  exportDocsRows.map((r) => r.slice(0, 6)),
+                  { signer }
+                )
+              }
+            />
+          ) : undefined
+        }
+      />
 
       {error && (
         <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300">

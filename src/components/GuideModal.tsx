@@ -176,7 +176,7 @@ export const GuideModal: React.FC<GuideModalProps> = ({ open, onClose, user }) =
                   <li><strong>Dashboard:</strong> Cek jadwal mengajar hari ini, tugas yang mendekati tenggat, dan grafik kehadiran/nilai kelas Anda.</li>
                   <li><strong>Perencanaan:</strong> Susun Kalender Pendidikan, Minggu Efektif, CP/TP/ATP, Prota, Promes, Modul Ajar (tersimpan otomatis saat mengetik), dan KKTP.</li>
                   <li><strong>Pelaksanaan:</strong> Gunakan <em>Presensi Sekali Klik</em> untuk menandai seluruh siswa hadir dalam hitungan detik, lalu catat Jurnal Mengajar (termasuk foto kelas terkompresi), Sikap Siswa, dan unggah LKPD.</li>
-                  <li><strong>Penilaian:</strong> Masukkan skor T1, T2, T3, UH, dan UTS; atur KKM per kelas/semua kelas; nilai akhir, predikat, status Tuntas/Remedial/Pengayaan, dan deskripsi rapor terhitung otomatis.</li>
+                  <li><strong>Penilaian:</strong> Masukkan skor T1, T2, T3, UTS, dan UAS; atur KKM per kelas/semua kelas; nilai akhir, predikat, status Tuntas/Remedial/Pengayaan, dan deskripsi rapor terhitung otomatis.</li>
                   <li><strong>Praktikum (Khusus Mapel Lab seperti Biologi & Kimia):</strong> Kelola jadwal lab, petunjuk praktikum, stok alat/bahan, kerusakan alat, dan tata tertib.</li>
                   <li><strong>Ekspor Laporan:</strong> Setiap tabel penting memiliki tombol ekspor langsung ke Excel (.xlsx), Word (.docx), PDF (.pdf), dan Cetak.</li>
                 </ol>

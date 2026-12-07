@@ -1,5 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Paperclip, Plus, Trash2, Upload } from 'lucide-react';
+import {
+  AlertTriangle,
+  BookOpen,
+  Calendar,
+  Download,
+  FlaskConical,
+  Package,
+  Paperclip,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { apiFetch, downloadProtectedFile, uploadFileToServer } from '../lib/api.ts';
 import { useRealtimeRefresh } from '../lib/realtime.ts';
 import { exportToExcel, exportToPDF, exportToWord, printDocument } from '../lib/exportUtils.ts';
@@ -13,6 +25,7 @@ import type {
   User,
 } from '../types.ts';
 import { ExportButtons } from './ExportButtons.tsx';
+import { SectionMenu } from './SectionMenu.tsx';
 
 interface LabViewProps {
   user: User;
@@ -155,59 +168,102 @@ export const LabView: React.FC<LabViewProps> = ({ user, classes }) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-fit">
-          {[
-            { id: 'jadwal', label: 'Jadwal Lab' },
-            { id: 'petunjuk', label: 'Petunjuk Praktikum' },
-            { id: 'alat', label: 'Alat & Bahan' },
-            { id: 'kerusakan', label: 'Catatan Kerusakan' },
-            { id: 'tatib', label: 'Tata Tertib Lab' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id as LabSubTab)}
-              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                subTab === t.id
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        <ExportButtons
-          compact
-          onPrint={() => {
-            const p = getLabExportPayload();
-            printDocument({
-              title: p.title,
-              subtitle: p.subtitle,
-              headers: p.headers,
-              rows: p.rows,
-              signer: labSigner,
-            });
-          }}
-          onExcel={() => {
-            const p = getLabExportPayload();
-            exportToExcel(`${p.filename}.xlsx`, p.sheetName, p.headers, p.rows, {
-              title: p.title,
-              subtitle: p.subtitle,
-            });
-          }}
-          onWord={() => {
-            const p = getLabExportPayload();
-            void exportToWord(`${p.filename}.docx`, p.title, p.subtitle, p.headers, p.rows, undefined, labSigner);
-          }}
-          onPdf={() => {
-            const p = getLabExportPayload();
-            exportToPDF(`${p.filename}.pdf`, p.title, p.subtitle, p.headers, p.rows, { signer: labSigner });
-          }}
-        />
-      </div>
+      <SectionMenu
+        title="Menu Praktikum Laboratorium"
+        subtitle={`Mata Pelajaran ${user.subject_name}`}
+        icon={FlaskConical}
+        activeId={subTab}
+        onChange={setSubTab}
+        groups={[
+          {
+            id: 'pelaksanaan_lab',
+            label: 'Pelaksanaan Praktikum',
+            items: [
+              {
+                id: 'jadwal',
+                label: 'Jadwal Lab',
+                description: 'Agenda pemakaian ruang lab',
+                icon: Calendar,
+                badge: schedules.length,
+                tone: 'sky',
+                motif: 'lab',
+              },
+              {
+                id: 'petunjuk',
+                label: 'Petunjuk Praktikum',
+                description: 'Panduan & modul eksperimen',
+                icon: BookOpen,
+                badge: guides.length,
+                tone: 'emerald',
+                motif: 'book',
+              },
+            ],
+          },
+          {
+            id: 'inventaris_lab',
+            label: 'Inventaris & Keselamatan',
+            items: [
+              {
+                id: 'alat',
+                label: 'Alat & Bahan',
+                description: 'Stok & inventaris lab',
+                icon: Package,
+                badge: inventory.length,
+                tone: 'indigo',
+                motif: 'package',
+              },
+              {
+                id: 'kerusakan',
+                label: 'Catatan Kerusakan',
+                description: 'Laporan alat rusak/hilang',
+                icon: AlertTriangle,
+                badge: damages.length,
+                tone: 'rose',
+                motif: 'alert',
+              },
+              {
+                id: 'tatib',
+                label: 'Tata Tertib Lab',
+                description: 'Aturan keselamatan kerja',
+                icon: ShieldCheck,
+                badge: rules.length,
+                tone: 'amber',
+                motif: 'shield',
+              },
+            ],
+          },
+        ]}
+        rightSlot={
+          <ExportButtons
+            compact
+            onPrint={() => {
+              const p = getLabExportPayload();
+              printDocument({
+                title: p.title,
+                subtitle: p.subtitle,
+                headers: p.headers,
+                rows: p.rows,
+                signer: labSigner,
+              });
+            }}
+            onExcel={() => {
+              const p = getLabExportPayload();
+              exportToExcel(`${p.filename}.xlsx`, p.sheetName, p.headers, p.rows, {
+                title: p.title,
+                subtitle: p.subtitle,
+              });
+            }}
+            onWord={() => {
+              const p = getLabExportPayload();
+              void exportToWord(`${p.filename}.docx`, p.title, p.subtitle, p.headers, p.rows, undefined, labSigner);
+            }}
+            onPdf={() => {
+              const p = getLabExportPayload();
+              exportToPDF(`${p.filename}.pdf`, p.title, p.subtitle, p.headers, p.rows, { signer: labSigner });
+            }}
+          />
+        }
+      />
 
       {error && (
         <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300">

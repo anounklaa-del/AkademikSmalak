@@ -1,10 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BookOpen,
+  CalendarClock,
   Camera,
   Check,
   CheckCheck,
+  ClipboardCheck,
   Download,
   ExternalLink,
+  FolderOpen,
+  HeartHandshake,
   Paperclip,
   Pencil,
   Plus,
@@ -31,6 +36,7 @@ import type {
   User,
 } from '../types.ts';
 import { ExportButtons } from './ExportButtons.tsx';
+import { SectionMenu } from './SectionMenu.tsx';
 
 interface TeachingViewProps {
   user: User;
@@ -752,28 +758,71 @@ export const TeachingView: React.FC<TeachingViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-fit">
-        {[
-          { id: 'presensi', label: 'Presensi Sekali Klik' },
-          { id: 'jurnal', label: 'Jurnal & Kegiatan' },
-          { id: 'jadwal', label: 'Jadwal Mengajar' },
-          { id: 'sikap', label: 'Catatan Sikap' },
-          { id: 'lkpd', label: 'LKPD & Bahan Ajar' },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setSubTab(t.id as TeachingSubTab)}
-            className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-              subTab === t.id
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <SectionMenu
+        title="Menu Administrasi Mengajar"
+        subtitle={`Mata Pelajaran ${user.subject_name}`}
+        icon={ClipboardCheck}
+        activeId={subTab}
+        onChange={setSubTab}
+        groups={[
+          {
+            id: 'harian',
+            label: 'Aktivitas Harian & Kelas',
+            items: [
+              {
+                id: 'presensi',
+                label: 'Presensi Sekali Klik',
+                description: 'Absensi harian & rekap cepat',
+                icon: CheckCheck,
+                tone: 'emerald',
+                motif: 'checklist',
+              },
+              {
+                id: 'jurnal',
+                label: 'Jurnal & Kegiatan',
+                description: 'KBM, rapat, MGMP & foto',
+                icon: BookOpen,
+                badge: journals.length,
+                tone: 'sky',
+                motif: 'journal',
+              },
+              {
+                id: 'sikap',
+                label: 'Catatan Sikap',
+                description: 'Observasi karakter siswa',
+                icon: HeartHandshake,
+                badge: attitudes.length,
+                tone: 'rose',
+                motif: 'attitude',
+              },
+            ],
+          },
+          {
+            id: 'perangkat',
+            label: 'Jadwal & Bahan Ajar',
+            items: [
+              {
+                id: 'jadwal',
+                label: 'Jadwal Mengajar',
+                description: 'Atur jam & ruang kelas',
+                icon: CalendarClock,
+                badge: schedules.length,
+                tone: 'indigo',
+                motif: 'schedule',
+              },
+              {
+                id: 'lkpd',
+                label: 'LKPD & Bahan Ajar',
+                description: 'Unggah & kelola materi',
+                icon: FolderOpen,
+                badge: materials.length,
+                tone: 'amber',
+                motif: 'folder',
+              },
+            ],
+          },
+        ]}
+      />
 
       {error && (
         <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300">

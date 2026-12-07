@@ -1,17 +1,43 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, AlertTriangle, Award, Eraser, Plus, Save, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Award,
+  BarChart3,
+  CheckSquare,
+  ClipboardList,
+  Eraser,
+  FileQuestion,
+  FileSpreadsheet,
+  GraduationCap,
+  LayoutGrid,
+  Plus,
+  Save,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
 import { apiFetch } from '../lib/api.ts';
 import { useRealtimeRefresh } from '../lib/realtime.ts';
 import { exportToExcel, exportToPDF, exportToWord, printDocument } from '../lib/exportUtils.ts';
 import type { ClassItem, ExamBlueprint, GradeRow, QuestionItem, RubricItem, User } from '../types.ts';
+import { CsvGradeImportPanel } from './CsvGradeImportPanel.tsx';
 import { ExportButtons } from './ExportButtons.tsx';
+import { SectionMenu } from './SectionMenu.tsx';
 
 interface GradingViewProps {
   user: User;
   classes: ClassItem[];
 }
 
-type GradingSubTab = 'nilai' | 'analisis' | 'banksoal' | 'kisikisi' | 'rubrik' | 'setting_kkm';
+type GradingSubTab =
+  | 'nilai'
+  | 'input_csv'
+  | 'analisis'
+  | 'banksoal'
+  | 'kisikisi'
+  | 'rubrik'
+  | 'setting_kkm';
 
 function previewCalc(row: GradeRow) {
   const avgF = (Number(row.f1) + Number(row.f2) + Number(row.f3)) / 3;
@@ -305,43 +331,99 @@ export const GradingView: React.FC<GradingViewProps> = ({ user, classes }) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl w-fit">
-          {[
-            { id: 'nilai', label: 'Daftar Nilai & Rapor' },
-            { id: 'analisis', label: 'Analisis, Remedial & Pengayaan' },
-            { id: 'banksoal', label: 'Bank Soal' },
-            { id: 'kisikisi', label: 'Kisi-Kisi' },
-            { id: 'rubrik', label: 'Rubrik Penilaian' },
-            { id: 'setting_kkm', label: 'Setting KKM' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id as GradingSubTab)}
-              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                subTab === t.id
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            setClearScope('class');
-            setShowClearModal(true);
-          }}
-          className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
-        >
-          <Eraser className="w-3.5 h-3.5" />
-          <span>Kosongkan Semua Nilai</span>
-        </button>
-      </div>
+      <SectionMenu
+        title="Menu Penilaian & Ujian"
+        subtitle={`Mata Pelajaran ${user.subject_name}`}
+        icon={GraduationCap}
+        activeId={subTab}
+        onChange={setSubTab}
+        groups={[
+          {
+            id: 'nilai_kelompok',
+            label: 'Input, Impor & Analisis Nilai',
+            items: [
+              {
+                id: 'nilai',
+                label: 'Daftar Nilai & Rapor',
+                description: 'Input T1–T3, UTS & UAS',
+                icon: ClipboardList,
+                tone: 'emerald',
+                motif: 'grades',
+              },
+              {
+                id: 'input_csv',
+                label: 'Input Nilai CSV',
+                description: 'Lengkap atau per T1–UAS',
+                icon: FileSpreadsheet,
+                tone: 'teal',
+                motif: 'csv',
+              },
+              {
+                id: 'analisis',
+                label: 'Analisis & Remedial',
+                description: 'Statistik ketuntasan kelas',
+                icon: BarChart3,
+                tone: 'sky',
+                motif: 'chart',
+              },
+            ],
+          },
+          {
+            id: 'perangkat_soal',
+            label: 'Perangkat Soal & Ketuntasan',
+            items: [
+              {
+                id: 'banksoal',
+                label: 'Bank Soal',
+                description: 'Koleksi butir evaluasi',
+                icon: FileQuestion,
+                badge: questions.length,
+                tone: 'indigo',
+                motif: 'quiz',
+              },
+              {
+                id: 'kisikisi',
+                label: 'Kisi-Kisi',
+                description: 'Pemetaan indikator soal',
+                icon: LayoutGrid,
+                badge: blueprints.length,
+                tone: 'violet',
+                motif: 'grid',
+              },
+              {
+                id: 'rubrik',
+                label: 'Rubrik Penilaian',
+                description: 'Pedoman skor kinerja',
+                icon: CheckSquare,
+                badge: rubrics.length,
+                tone: 'amber',
+                motif: 'rubric',
+              },
+              {
+                id: 'setting_kkm',
+                label: 'Setting KKM',
+                description: 'Atur batas tuntas nilai',
+                icon: SlidersHorizontal,
+                tone: 'slate',
+                motif: 'sliders',
+              },
+            ],
+          },
+        ]}
+        rightSlot={
+          <button
+            type="button"
+            onClick={() => {
+              setClearScope('class');
+              setShowClearModal(true);
+            }}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
+          >
+            <Eraser className="w-3.5 h-3.5" />
+            <span>Kosongkan Semua Nilai</span>
+          </button>
+        }
+      />
 
       {error && (
         <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300">
@@ -378,7 +460,7 @@ export const GradingView: React.FC<GradingViewProps> = ({ user, classes }) => {
               <span>Setting KKM: {grades[0]?.kktp ?? kkmValue}</span>
             </button>
             <span className="text-xs text-slate-500">
-              Rumus Otomatis: 40% Rata-rata Tugas (T1–T3) + 30% UH + 30% UTS
+              Rumus Otomatis: 40% Rata-rata Tugas (T1–T3) + 30% UTS + 30% UAS
             </span>
           </div>
 
@@ -437,7 +519,7 @@ export const GradingView: React.FC<GradingViewProps> = ({ user, classes }) => {
                   printDocument({
                     title: `Daftar Nilai & Deskripsi Rapor — Kelas ${selectedClassName}`,
                     subtitle: `Mata Pelajaran: ${user.subject_name} · Guru: ${user.name}`,
-                    headers: ['NIS', 'Nama Siswa', 'T1', 'T2', 'T3', 'UH', 'UTS', 'N. Akhir', 'Pred', 'Status'],
+                    headers: ['NIS', 'Nama Siswa', 'T1', 'T2', 'T3', 'UTS', 'UAS', 'N. Akhir', 'Pred', 'Status'],
                     rows: grades.map((g) => [
                       g.nis,
                       g.student_name,
@@ -451,7 +533,7 @@ export const GradingView: React.FC<GradingViewProps> = ({ user, classes }) => {
                       g.status,
                     ]),
                     orientation: 'landscape',
-                    notes: ['Rumus N. Akhir: 40% Rata-rata Tugas (T1–T3) + 30% UH + 30% UTS'],
+                    notes: ['Rumus N. Akhir: 40% Rata-rata Tugas (T1–T3) + 30% UTS + 30% UAS'],
                     signer: gradingSigner,
                   })
                 }
@@ -459,7 +541,7 @@ export const GradingView: React.FC<GradingViewProps> = ({ user, classes }) => {
                   exportToExcel(
                     `nilai_${selectedClassName}.xlsx`,
                     'Daftar Nilai',
-                    ['NIS', 'Nama', 'T1', 'T2', 'T3', 'UH', 'UTS', 'N. Akhir', 'Predikat', 'Status', 'Deskripsi Rapor'],
+                    ['NIS', 'Nama', 'T1', 'T2', 'T3', 'UTS', 'UAS', 'N. Akhir', 'Predikat', 'Status', 'Deskripsi Rapor'],
                     exportRows,
                     {
                       title: `Daftar Nilai & Deskripsi Rapor — Kelas ${selectedClassName}`,
@@ -483,7 +565,7 @@ export const GradingView: React.FC<GradingViewProps> = ({ user, classes }) => {
                     `nilai_${selectedClassName}.pdf`,
                     `Rekap Nilai ${user.subject_name} — ${selectedClassName}`,
                     `Guru: ${user.name}`,
-                    ['NIS', 'Nama', 'T1', 'T2', 'T3', 'UH', 'UTS', 'N. Akhir', 'Pred', 'Status'],
+                    ['NIS', 'Nama', 'T1', 'T2', 'T3', 'UTS', 'UAS', 'N. Akhir', 'Pred', 'Status'],
                     grades.map((g) => [g.nis, g.student_name, g.f1, g.f2, g.f3, g.slm, g.sas, g.final_score, g.predicate, g.status]),
                     { orientation: 'landscape', signer: gradingSigner }
                   )
@@ -518,8 +600,8 @@ export const GradingView: React.FC<GradingViewProps> = ({ user, classes }) => {
                     <th className="py-3 px-2 text-center w-16">T1</th>
                     <th className="py-3 px-2 text-center w-16">T2</th>
                     <th className="py-3 px-2 text-center w-16">T3</th>
-                    <th className="py-3 px-2 text-center w-16">UH</th>
                     <th className="py-3 px-2 text-center w-16">UTS</th>
+                    <th className="py-3 px-2 text-center w-16">UAS</th>
                     <th className="py-3 px-2 text-center w-16">KKM</th>
                     <th className="py-3 px-2 text-right">N. Akhir</th>
                     <th className="py-3 px-2 text-center">Pred</th>
@@ -579,6 +661,21 @@ export const GradingView: React.FC<GradingViewProps> = ({ user, classes }) => {
             </div>
           </div>
         )
+      ) : subTab === 'input_csv' ? (
+        <CsvGradeImportPanel
+          classes={classes}
+          selectedClassId={selectedClassId}
+          onSelectClass={setSelectedClassId}
+          grades={grades}
+          loading={loading}
+          onImported={async (savedCount, targetLabel) => {
+            await loadScores(selectedClassId);
+            setFeedback(
+              `${savedCount} nilai siswa (${targetLabel}) berhasil disimpan dan dihitung otomatis.`
+            );
+          }}
+          onGoToGrades={() => setSubTab('nilai')}
+        />
       ) : subTab === 'analisis' ? (
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1301,7 +1398,7 @@ export const GradingView: React.FC<GradingViewProps> = ({ user, classes }) => {
 
             <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 space-y-1">
               <p className="font-semibold text-slate-800 dark:text-slate-100">Aturan Penilaian & Ketuntasan:</p>
-              <p>• Rumus N. Akhir = 40% Rata-rata (T1, T2, T3) + 30% UH + 30% UTS</p>
+              <p>• Rumus N. Akhir = 40% Rata-rata (T1, T2, T3) + 30% UTS + 30% UAS</p>
               <p>• Status Remedial apabila N. Akhir &lt; {kkmValue}, Tuntas apabila N. Akhir ≥ {kkmValue}, Pengayaan apabila N. Akhir ≥ 88</p>
             </div>
 
@@ -1322,7 +1419,7 @@ export const GradingView: React.FC<GradingViewProps> = ({ user, classes }) => {
               </div>
               <div>
                 <h3 className="font-display font-bold text-base">Kosongkan Semua Nilai</h3>
-                <p className="text-xs text-slate-500">Reset skor T1, T2, T3, UH, UTS, dan N. Akhir siswa.</p>
+                <p className="text-xs text-slate-500">Reset skor T1, T2, T3, UTS, UAS, dan N. Akhir siswa.</p>
               </div>
             </div>
 
@@ -1357,7 +1454,7 @@ export const GradingView: React.FC<GradingViewProps> = ({ user, classes }) => {
                   Konfirmasi Kosongkan Nilai
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Nilai T1, T2, T3, UH, UTS, N. Akhir, dan deskripsi rapor siswa akan dikosongkan. Tindakan ini tidak dapat dibatalkan.
+                  Nilai T1, T2, T3, UTS, UAS, N. Akhir, dan deskripsi rapor siswa akan dikosongkan. Tindakan ini tidak dapat dibatalkan.
                 </p>
               </div>
             </div>
